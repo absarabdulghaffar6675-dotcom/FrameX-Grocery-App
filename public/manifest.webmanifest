@@ -1,0 +1,21 @@
+{
+  "name": "FrameX Grocery POS",
+  "short_name": "FrameX POS",
+  "description": "Fast, offline-capable grocery POS, inventory, and khata management",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f9fc",
+  "theme_color": "#08a83f",
+  "icons": [
+    {
+      "src": "/framex-logo.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/framex-logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

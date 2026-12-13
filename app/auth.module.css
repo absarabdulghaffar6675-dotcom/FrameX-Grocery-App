@@ -1,0 +1,34 @@
+.page{min-height:100vh;display:grid;grid-template-columns:minmax(280px,.9fr) minmax(420px,1.1fr);background:#f7f9fc}
+.brand{padding:10%;background:linear-gradient(145deg,#075e2a,#0aaa48 62%,#46cf82);color:white;display:flex;flex-direction:column;justify-content:center}
+.brand img{width:66px;height:66px;object-fit:contain;background:white;border-radius:15px;padding:7px}
+.brand h1{font-size:42px;margin:18px 0 6px;color:#fff}
+.brand h1 span{color:#a4f5be}
+.brand p{font-size:17px;max-width:360px;color:#ddfbe6;line-height:1.6}
+.brand ul{padding-left:20px;line-height:2.1;color:#e8ffef}
+.card{width:min(530px,100%);align-self:center;justify-self:center;background:#fff;border:1px solid #e4eaf0;border-radius:20px;padding:38px;box-shadow:0 18px 45px #16302212}
+.card h2{font:800 28px Manrope;margin:6px 0}
+.sub{color:#71809a;font-size:14px;line-height:1.55;margin-bottom:20px}
+.google{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;border:1px solid #d5dee9;background:#fff;color:#14213a;padding:12px;border-radius:10px;font-weight:700;font-size:14px}
+.google span{width:22px;height:22px;border-radius:50%;background:#eef4ff;color:#1477e8;display:grid;place-items:center;font-weight:800}
+.divider{display:flex;align-items:center;gap:12px;margin:18px 0;color:#8c98ab;font-size:12px}
+.divider::before,.divider::after{content:'';flex:1;height:1px;background:#e4eaf0}
+.card form{display:grid;gap:16px}
+.card label{display:grid;gap:7px;color:#34425b;font-size:13px;font-weight:700}
+.card input,.card select{width:100%;border:1px solid #d9e1eb;border-radius:9px;padding:12px;color:#172640;outline-color:#08a83f;background:white}
+.submit{width:100%;justify-content:center;margin-top:5px}
+.message{margin:0;color:#c13e3e;font-size:13px}
+.switch{text-align:center;color:#71809a;font-size:13px;margin:23px 0 0}
+.switch a{color:#08a83f;font-weight:700;text-decoration:none}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.plan{margin-top:30px;background:#ffffff17;border:1px solid #ffffff38;padding:18px;border-radius:13px;display:grid;gap:5px}
+.plan b{font-size:13px}
+.plan strong{font:800 27px Manrope}
+.plan small,.plan span{font-size:12px;color:#d8fae3}
+@media(max-width:780px){
+  .page{grid-template-columns:1fr}
+  .brand{padding:35px 25px;min-height:240px}
+  .brand h1{font-size:34px}
+  .brand ul,.plan{display:none}
+  .card{margin:0 14px 25px;padding:25px}
+  .grid{grid-template-columns:1fr}
+}

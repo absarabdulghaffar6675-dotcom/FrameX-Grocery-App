@@ -1,0 +1,569 @@
+'use client';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { CreditCard, Minus, PauseCircle, PlayCircle, Plus, Search, Trash2, UserRound, X } from 'lucide-react';
+import { InlineBarcodeScanner, type InlineScanOutcome } from './inline-barcode-scanner';
+import { money, productTone } from '../lib/format';
+import { computeCartTotals, type DiscountType } from '../lib/pos-math';
+import { enqueueOfflineSale } from '../lib/offline-queue';
+import { toCartProduct } from '../lib/shop';
+import { supabase } from '../lib/supabase/client';
+import type { ReceiptPayload } from '../lib/printer';
+import type { CartLine, Customer, HeldBill, Product, Sale, ShopContext } from '../lib/types';
+
+const methods = ['Cash', 'Card', 'JazzCash', 'Credit'] as const;
+
+export function PosPanel({
+  shop,
+  products,
+  customers,
+  heldBills,
+  cart,
+  setCart,
+  onSold,
+  onHeldChanged,
+  onCustomerAdded,
+  onProductAdded,
+  ready = true,
+  online = true,
+}: {
+  shop: ShopContext | null;
+  products: Product[];
+  customers: Customer[];
+  heldBills: HeldBill[];
+  cart: CartLine[];
+  setCart: React.Dispatch<React.SetStateAction<CartLine[]>>;
+  onSold: (sale: Sale, receiptPayload: ReceiptPayload) => Promise<void> | void;
+  onHeldChanged: () => Promise<void> | void;
+  onCustomerAdded: () => Promise<void> | void;
+  onProductAdded: () => Promise<void> | void;
+  ready?: boolean;
+  online?: boolean;
+}) {
+  const [query, setQuery] = useState('');
+  const [method, setMethod] = useState<(typeof methods)[number]>('Cash');
+  const [discountType, setDiscountType] = useState<DiscountType>('flat');
+  const [discountInput, setDiscountInput] = useState('');
+  const [customerId, setCustomerId] = useState('');
+  const [partialCredit, setPartialCredit] = useState('');
+  const [showHeld, setShowHeld] = useState(false);
+  const [showQuickCustomer, setShowQuickCustomer] = useState(false);
+  const [newCustomer, setNewCustomer] = useState({ name: '', phone: '' });
+  const [quickAdd, setQuickAdd] = useState<{ barcode: string; name: string; price: string; stock: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const currency = shop?.currency ?? 'PKR';
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const inStock = products.filter((product) => product.stock_quantity > 0);
+    if (!needle) return inStock;
+    return inStock.filter((product) =>
+      `${product.name} ${product.barcode ?? ''} ${product.category_name ?? ''}`.toLowerCase().includes(needle),
+    );
+  }, [products, query]);
+
+  const totals = useMemo(() => computeCartTotals(cart, {
+    discountType,
+    discountValue: Number(discountInput) || 0,
+    taxEnabled: shop?.taxEnabled ?? false,
+    taxRate: shop?.taxRate ?? 0,
+  }), [cart, discountType, discountInput, shop]);
+
+  useEffect(() => {
+    if (method === 'Credit' && !customerId && customers.length === 1) {
+      setCustomerId(customers[0].id);
+    }
+  }, [method, customerId, customers]);
+
+  const add = useCallback((product: Product) => {
+    setMessage('');
+    if (product.stock_quantity <= 0) {
+      setMessage(`${product.name} is out of stock.`);
+      return;
+    }
+    setCart((current) => {
+      const index = current.findIndex((line) => line.id === product.id);
+      if (index === -1) return [...current, toCartProduct(product)];
+      return current.map((line, lineIndex) => {
+        if (lineIndex !== index) return line;
+        const qty = Math.min(line.stock, line.qty + 1);
+        return { ...line, qty };
+      });
+    });
+  }, [setCart]);
+
+  const handleCameraScan = useCallback((code: string): InlineScanOutcome => {
+    const needle = code.trim().toLowerCase();
+    const match = products.find((p) => p.barcode?.toLowerCase() === needle);
+    if (!match) {
+      return {
+        ok: false,
+        label: `Barcode ${code} is not in your products yet.`,
+        unknownCode: code.trim(),
+      };
+    }
+    if (match.stock_quantity <= 0) {
+      return { ok: false, label: `${match.name} is out of stock.` };
+    }
+    add(match);
+    return { ok: true, label: `Added ${match.name} (${money(match.sale_price, currency)})` };
+  }, [products, add, currency]);
+
+  function lookup(event: FormEvent) {
+    event.preventDefault();
+    const needle = query.trim().toLowerCase();
+    if (!needle) return;
+    const match = products.find((product) => product.barcode?.toLowerCase() === needle)
+      || products.find((product) => product.name.toLowerCase() === needle)
+      || visible[0];
+    if (match) {
+      add(match);
+      setQuery('');
+    } else {
+      setMessage('No matching product in stock.');
+    }
+  }
+
+  function changeQty(index: number, delta: number) {
+    setCart((current) => current.map((line, lineIndex) => {
+      if (lineIndex !== index) return line;
+      return { ...line, qty: Math.min(line.stock, Math.max(1, line.qty + delta)) };
+    }));
+  }
+
+  async function saveQuickProduct(e: FormEvent) {
+    e.preventDefault();
+    if (!supabase || !shop || !quickAdd) return;
+    setBusy(true);
+    setMessage('');
+    const { data, error } = await supabase
+      .from('products')
+      .insert({
+        shop_id: shop.shopId,
+        name: quickAdd.name.trim(),
+        barcode: quickAdd.barcode.trim(),
+        sale_price: Number(quickAdd.price),
+        purchase_price: 0,
+        stock_quantity: Number(quickAdd.stock || 1),
+        minimum_stock: 0,
+        unit: 'piece',
+      })
+      .select('id,name,barcode,sale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url')
+      .single();
+    setBusy(false);
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+    const created: Product = {
+      id: data.id,
+      name: data.name,
+      barcode: data.barcode,
+      sale_price: Number(data.sale_price),
+      purchase_price: Number(data.purchase_price),
+      stock_quantity: Number(data.stock_quantity),
+      minimum_stock: Number(data.minimum_stock),
+      unit: data.unit,
+      category_id: data.category_id,
+      category_name: null,
+      image_url: data.image_url ?? null,
+    };
+    setQuickAdd(null);
+    if (created.stock_quantity > 0) add(created);
+    await onProductAdded();
+  }
+
+  async function holdCurrentBill() {
+    if (!cart.length) {
+      setMessage('Add items to the cart before holding a bill.');
+      return;
+    }
+    if (!supabase || !shop) return;
+    const customer = customers.find((c) => c.id === customerId);
+    const label = customer ? customer.name : `Bill (${cart.length} items · ${money(totals.total, currency)})`;
+    setBusy(true);
+    const { error } = await supabase.from('held_bills').insert({
+      shop_id: shop.shopId,
+      label,
+      customer_id: customerId || null,
+      items: cart,
+      discount: totals.discount,
+      note: discountInput ? `${discountType}:${discountInput}` : null,
+    });
+    setBusy(false);
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+    setCart([]);
+    setDiscountInput('');
+    setCustomerId('');
+    setMessage('Bill placed on hold.');
+    await onHeldChanged();
+  }
+
+  async function resumeHeldBill(bill: HeldBill) {
+    setCart(bill.items);
+    setCustomerId(bill.customer_id ?? '');
+    if (bill.discount > 0) {
+      setDiscountType('flat');
+      setDiscountInput(String(bill.discount));
+    } else {
+      setDiscountInput('');
+    }
+    setShowHeld(false);
+    if (supabase) {
+      await supabase.from('held_bills').delete().eq('id', bill.id);
+      await onHeldChanged();
+    }
+  }
+
+  async function discardHeldBill(id: string) {
+    if (!supabase) return;
+    await supabase.from('held_bills').delete().eq('id', id);
+    await onHeldChanged();
+  }
+
+  async function addQuickCustomer(e: FormEvent) {
+    e.preventDefault();
+    if (!supabase || !shop || !newCustomer.name.trim()) return;
+    setBusy(true);
+    const { data, error } = await supabase
+      .from('customers')
+      .insert({
+        shop_id: shop.shopId,
+        name: newCustomer.name.trim(),
+        phone: newCustomer.phone.trim() || null,
+      })
+      .select('id')
+      .single();
+    setBusy(false);
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+    setNewCustomer({ name: '', phone: '' });
+    setShowQuickCustomer(false);
+    if (data?.id) setCustomerId(data.id);
+    await onCustomerAdded();
+  }
+
+  async function complete() {
+    if (!ready || !shop) return;
+    if (!cart.length) {
+      setMessage('Add products before completing a sale.');
+      return;
+    }
+    const creditAmount = method === 'Credit'
+      ? totals.total
+      : (customerId && Number(partialCredit) > 0 ? Math.min(totals.total, Number(partialCredit)) : 0);
+
+    if (creditAmount > 0 && !customerId) {
+      setMessage('Select a customer for credit / khata bills.');
+      return;
+    }
+
+    const selectedCustomer = customers.find((c) => c.id === customerId);
+    const itemsSnapshot = cart.map((line) => ({
+      name: line.name,
+      qty: line.qty,
+      unitPrice: line.price,
+      lineTotal: Math.round(line.price * line.qty * 100) / 100,
+    }));
+
+    if (!online || !supabase) {
+      const localId = crypto.randomUUID();
+      const receiptNumber = `OFF-${Date.now().toString().slice(-6)}`;
+      const createdAt = new Date().toISOString();
+      enqueueOfflineSale({
+        localId,
+        receiptNumber,
+        createdAt,
+        items: cart.map((line) => ({
+          product_id: line.id,
+          product_name: line.name,
+          quantity: line.qty,
+          unit_price: line.price,
+          purchase_price: line.purchase,
+        })),
+        paymentMethod: method,
+        discount: totals.discount,
+        tax: totals.tax,
+        customerId: customerId || null,
+        creditAmount,
+        subtotal: totals.subtotal,
+        total: totals.total,
+        profit: totals.profit,
+      });
+
+      const offlineSale: Sale = {
+        id: localId,
+        receipt_number: receiptNumber,
+        subtotal: totals.subtotal,
+        discount: totals.discount,
+        tax: totals.tax,
+        total: totals.total,
+        profit: totals.profit,
+        item_count: totals.itemCount,
+        payment_method: method,
+        customer_id: customerId || null,
+        credit_amount: creditAmount,
+        paid_amount: totals.total - creditAmount,
+        returned_amount: 0,
+        status: 'completed',
+        created_at: createdAt,
+        offline: true,
+      };
+
+      setCart([]);
+      setDiscountInput('');
+      setPartialCredit('');
+      setCustomerId('');
+      setMethod('Cash');
+
+      await onSold(offlineSale, {
+        shop,
+        sale: offlineSale,
+        items: itemsSnapshot,
+        customerName: selectedCustomer?.name ?? null,
+      });
+      return;
+    }
+
+    setBusy(true);
+    setMessage('');
+    const { data, error } = await supabase.rpc('complete_sale', {
+      p_items: cart.map((line) => ({ product_id: line.id, quantity: line.qty })),
+      p_payment_method: method,
+      p_discount: totals.discount,
+      p_tax: totals.tax,
+      p_customer_id: customerId || null,
+      p_credit_amount: creditAmount,
+    });
+    setBusy(false);
+
+    if (error) {
+      const lower = error.message.toLowerCase();
+      if (lower.includes('failed to fetch') || lower.includes('network')) {
+        setMessage('Network lost — switch offline or retry.');
+      } else {
+        setMessage(error.message);
+      }
+      return;
+    }
+
+    const sale = data as Sale;
+    setCart([]);
+    setDiscountInput('');
+    setPartialCredit('');
+    setCustomerId('');
+    setMethod('Cash');
+
+    await onSold(sale, {
+      shop,
+      sale,
+      items: itemsSnapshot,
+      customerName: selectedCustomer?.name ?? null,
+    });
+  }
+
+  return (
+    <div className="pos">
+      <section className="product-panel">
+        <InlineBarcodeScanner
+          onScan={handleCameraScan}
+          onQuickAddBarcode={(code) => setQuickAdd({ barcode: code, name: '', price: '', stock: '10' })}
+        />
+
+        <form className="search" onSubmit={lookup}>
+          <Search size={19} />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search products or enter barcode..."
+          />
+          <kbd>Enter</kbd>
+        </form>
+        {message && <p className="pos-message">{message}</p>}
+
+        <div className="product-list" style={{ marginTop: 16 }}>
+          <div className="list-head">
+            <b>All products ({visible.length} in stock)</b>
+            <button type="button" style={{ color: 'var(--green)', fontSize: 12, fontWeight: 700 }} onClick={() => { location.href = '/products'; }}>
+              Manage products
+            </button>
+          </div>
+          {visible.length ? visible.map((product) => (
+            <button onClick={() => add(product)} className="list-product" key={product.id} type="button">
+              {product.image_url
+                ? <img src={product.image_url} alt={product.name} className="product-img mini" />
+                : <span className={`product-art mini ${productTone(product.name)}`}>{product.name.slice(0, 1)}</span>}
+              <div>
+                <b>{product.name}</b>
+                <small>{money(product.sale_price, currency)} · {product.stock_quantity} {product.unit} in stock{product.barcode ? ` · ${product.barcode}` : ''}</small>
+              </div>
+              <Plus size={19} />
+            </button>
+          )) : <p className="empty-copy">No in-stock products match. Add products or scan a barcode above.</p>}
+        </div>
+      </section>
+
+      <aside className="cart">
+        <div className="cart-top">
+          <div>
+            <b>Current bill</b>
+            <small>{cart.length} items · {totals.itemCount} qty</small>
+          </div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <button type="button" className="hold-btn" onClick={() => setShowHeld(true)}>
+              <PlayCircle size={15} /> Held ({heldBills.length})
+            </button>
+            <button type="button" className="hold-btn" onClick={holdCurrentBill} disabled={busy || !cart.length}>
+              <PauseCircle size={15} /> Hold
+            </button>
+            <button type="button" onClick={() => setCart([])}><Trash2 size={17} /> Clear</button>
+          </div>
+        </div>
+
+        <div className="cart-items">
+          {cart.map((line, index) => (
+            <div className="cart-line" key={line.id}>
+              <span className={`product-art mini ${line.tone}`}>{line.name.slice(0, 1)}</span>
+              <div className="line-name"><b>{line.name}</b><small>{money(line.price, currency)}</small></div>
+              <div className="quantity">
+                <button type="button" onClick={() => changeQty(index, -1)}><Minus size={13} /></button>
+                <b>{line.qty}</b>
+                <button type="button" onClick={() => changeQty(index, 1)}><Plus size={13} /></button>
+              </div>
+              <b>{money(line.price * line.qty, currency)}</b>
+              <button type="button" onClick={() => setCart((current) => current.filter((_, lineIndex) => lineIndex !== index))}><X size={16} /></button>
+            </div>
+          ))}
+          {!cart.length && <p className="empty-copy">Scan a barcode or tap a product to add it.</p>}
+        </div>
+
+        <div className="cart-bottom">
+          <div className="customer-row">
+            <UserRound size={17} />
+            <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+              <option value="">Walk-in customer</option>
+              {customers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}{c.balance > 0 ? ` (Due: ${money(c.balance, currency)})` : ''}
+                </option>
+              ))}
+            </select>
+            <button type="button" onClick={() => setShowQuickCustomer((v) => !v)}>+ New</button>
+          </div>
+
+          {showQuickCustomer && (
+            <form className="quick-customer-form" onSubmit={addQuickCustomer}>
+              <input required placeholder="Customer name" value={newCustomer.name} onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })} />
+              <input placeholder="Phone (optional)" value={newCustomer.phone} onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })} />
+              <button type="submit" className="green" disabled={busy}>Save</button>
+            </form>
+          )}
+
+          <div className="discount-row">
+            <span>Discount</span>
+            <div className="discount-controls">
+              <button type="button" className={discountType === 'flat' ? 'chosen' : ''} onClick={() => setDiscountType('flat')}>Rs.</button>
+              <button type="button" className={discountType === 'percent' ? 'chosen' : ''} onClick={() => setDiscountType('percent')}>%</button>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="0"
+                value={discountInput}
+                onChange={(e) => setDiscountInput(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="row"><span>Subtotal</span><b>{money(totals.subtotal, currency)}</b></div>
+          {totals.discount > 0 && (
+            <div className="row discount"><span>Discount</span><b>-{money(totals.discount, currency)}</b></div>
+          )}
+          {shop?.taxEnabled && (
+            <div className="row"><span>Tax ({shop.taxRate}%)</span><b>{money(totals.tax, currency)}</b></div>
+          )}
+          <div className="grand"><span>Total</span><b>{money(totals.total, currency)}</b></div>
+
+          <div className="pay-methods" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+            {methods.map((item) => (
+              <button key={item} type="button" className={method === item ? 'chosen' : ''} onClick={() => setMethod(item)}>{item}</button>
+            ))}
+          </div>
+
+          {customerId && method !== 'Credit' && (
+            <div className="discount-row" style={{ marginBottom: 10 }}>
+              <span>Add to credit (optional)</span>
+              <input
+                type="number"
+                min="0"
+                max={totals.total}
+                step="0.01"
+                placeholder="0"
+                value={partialCredit}
+                onChange={(e) => setPartialCredit(e.target.value)}
+                style={{ width: 92, border: '1px solid #e3e8f0', borderRadius: 6, padding: '5px 8px', textAlign: 'right' }}
+              />
+            </div>
+          )}
+
+          <button onClick={complete} className="complete" type="button" disabled={busy}>
+            <CreditCard size={20} /> {busy ? 'Saving…' : online ? 'Complete sale' : 'Save offline bill'} <b>{money(totals.total, currency)}</b>
+          </button>
+        </div>
+      </aside>
+
+      {showHeld && (
+        <div className="modal" onClick={() => setShowHeld(false)}>
+          <div className="scan-modal" style={{ textAlign: 'left', width: 'min(480px,100%)' }} onClick={(e) => e.stopPropagation()}>
+            <button className="close" type="button" onClick={() => setShowHeld(false)}><X /></button>
+            <h2 style={{ margin: '0 0 12px' }}>Held bills ({heldBills.length})</h2>
+            {heldBills.length ? heldBills.map((bill) => (
+              <div key={bill.id} className="held-row">
+                <div>
+                  <b>{bill.label}</b>
+                  <small>{new Date(bill.created_at).toLocaleString()}</small>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="green" style={{ padding: '7px 11px', fontSize: 12 }} onClick={() => resumeHeldBill(bill)}>Resume</button>
+                  <button type="button" style={{ color: '#d34e4e', fontSize: 12, fontWeight: 700 }} onClick={() => discardHeldBill(bill.id)}>Delete</button>
+                </div>
+              </div>
+            )) : <p className="empty-copy">No held bills right now.</p>}
+          </div>
+        </div>
+      )}
+
+      {quickAdd && (
+        <div className="modal" onClick={() => setQuickAdd(null)}>
+          <div className="scan-modal" style={{ textAlign: 'left', width: 'min(430px,100%)' }} onClick={(e) => e.stopPropagation()}>
+            <button className="close" type="button" onClick={() => setQuickAdd(null)}><X /></button>
+            <p className="eyebrow">QUICK ADD PRODUCT</p>
+            <h2 style={{ margin: '4px 0 12px' }}>Barcode {quickAdd.barcode}</h2>
+            <form className="stack-form" onSubmit={saveQuickProduct}>
+              <label>Product name
+                <input required autoFocus placeholder="e.g. Rafhan Cornflour 275g" value={quickAdd.name} onChange={(e) => setQuickAdd({ ...quickAdd, name: e.target.value })} />
+              </label>
+              <div className="two-col">
+                <label>Sale price (Rs.)
+                  <input required type="number" min="0" step="0.01" placeholder="250" value={quickAdd.price} onChange={(e) => setQuickAdd({ ...quickAdd, price: e.target.value })} />
+                </label>
+                <label>Opening stock
+                  <input required type="number" min="1" step="0.001" value={quickAdd.stock} onChange={(e) => setQuickAdd({ ...quickAdd, stock: e.target.value })} />
+                </label>
+              </div>
+              <button type="submit" className="green wide" disabled={busy}>
+                {busy ? 'Saving…' : 'Save & add to bill'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

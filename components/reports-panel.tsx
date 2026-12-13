@@ -1,0 +1,368 @@
+'use client';
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { Download, RotateCcw, ReceiptText, Trash2, X } from 'lucide-react';
+import { buildCsv, buildExcelWorkbookXml, downloadTextFile } from '../lib/export';
+import { daysAgo, money, todayIsoDate } from '../lib/format';
+import { loadExpenses, loadSaleItems, loadSales } from '../lib/shop';
+import { supabase } from '../lib/supabase/client';
+import type { ReceiptPayload } from '../lib/printer';
+import type { Customer, Expense, Product, Sale, SaleItem, ShopContext } from '../lib/types';
+
+export function ReportsPanel({
+  shop,
+  products,
+  customers,
+  onOpenReceipt,
+  onRefreshShop,
+}: {
+  shop: ShopContext;
+  products: Product[];
+  customers: Customer[];
+  onOpenReceipt: (payload: ReceiptPayload) => void;
+  onRefreshShop: () => Promise<void> | void;
+}) {
+  const [range, setRange] = useState<'today' | '7d' | '30d' | 'custom'>('7d');
+  const [fromDate, setFromDate] = useState(() => daysAgo(6).toISOString().slice(0, 10));
+  const [toDate, setToDate] = useState(() => todayIsoDate());
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [billSearch, setBillSearch] = useState('');
+  const [expenseForm, setExpenseForm] = useState({ title: '', category: 'Utilities', amount: '', date: todayIsoDate(), note: '' });
+  const [returnSale, setReturnSale] = useState<Sale | null>(null);
+  const [returnItems, setReturnItems] = useState<SaleItem[]>([]);
+  const [returnQty, setReturnQty] = useState<Record<string, string>>({});
+  const [refundMethod, setRefundMethod] = useState('Cash');
+  const [returnReason, setReturnReason] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const effectiveRange = useMemo(() => {
+    const today = todayIsoDate();
+    if (range === 'today') return { from: today, to: today };
+    if (range === '7d') return { from: daysAgo(6).toISOString().slice(0, 10), to: today };
+    if (range === '30d') return { from: daysAgo(29).toISOString().slice(0, 10), to: today };
+    return { from: fromDate, to: toDate };
+  }, [range, fromDate, toDate]);
+
+  const load = useCallback(async () => {
+    const fromIso = new Date(`${effectiveRange.from}T00:00:00`).toISOString();
+    const toIso = new Date(`${effectiveRange.to}T23:59:59.999`).toISOString();
+    const [nextSales, nextExpenses] = await Promise.all([
+      loadSales(fromIso, toIso),
+      loadExpenses(effectiveRange.from, effectiveRange.to),
+    ]);
+    setSales(nextSales);
+    setExpenses(nextExpenses);
+  }, [effectiveRange]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const summary = useMemo(() => {
+    const grossSales = sales.reduce((s, row) => s + row.total, 0);
+    const totalReturns = sales.reduce((s, row) => s + row.returned_amount, 0);
+    const netSales = grossSales - totalReturns;
+    const grossProfit = sales.reduce((s, row) => s + row.profit, 0);
+    const totalExpenses = expenses.reduce((s, row) => s + row.amount, 0);
+    const netProfit = grossProfit - totalExpenses - totalReturns;
+    const byMethod = new Map<string, number>();
+    for (const s of sales) {
+      byMethod.set(s.payment_method, (byMethod.get(s.payment_method) ?? 0) + (s.total - s.returned_amount));
+    }
+    return { grossSales, totalReturns, netSales, grossProfit, totalExpenses, netProfit, byMethod };
+  }, [sales, expenses]);
+
+  const filteredSales = useMemo(() => {
+    const needle = billSearch.trim().toLowerCase();
+    if (!needle) return sales;
+    return sales.filter((s) => `${s.receipt_number} ${s.payment_method} ${s.status}`.toLowerCase().includes(needle));
+  }, [sales, billSearch]);
+
+  async function addExpense(e: FormEvent) {
+    e.preventDefault();
+    if (!supabase) return;
+    setBusy(true);
+    setMessage('');
+    const { error } = await supabase.from('expenses').insert({
+      shop_id: shop.shopId,
+      title: expenseForm.title.trim(),
+      category: expenseForm.category,
+      amount: Number(expenseForm.amount),
+      expense_date: expenseForm.date,
+      note: expenseForm.note.trim() || null,
+    });
+    setBusy(false);
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+    setExpenseForm({ title: '', category: 'Utilities', amount: '', date: todayIsoDate(), note: '' });
+    setMessage('Expense recorded.');
+    await load();
+  }
+
+  async function deleteExpense(id: string) {
+    if (!supabase || !confirm('Delete this expense entry?')) return;
+    await supabase.from('expenses').delete().eq('id', id);
+    await load();
+  }
+
+  async function viewReceipt(sale: Sale) {
+    const items = await loadSaleItems(sale.id);
+    const customer = customers.find((c) => c.id === sale.customer_id);
+    onOpenReceipt({
+      shop,
+      sale,
+      items: items.map((i) => ({
+        name: i.product_name,
+        qty: i.quantity,
+        unitPrice: i.unit_price,
+        lineTotal: i.line_total,
+      })),
+      customerName: customer?.name ?? null,
+    });
+  }
+
+  async function openReturn(sale: Sale) {
+    setReturnSale(sale);
+    const items = await loadSaleItems(sale.id);
+    setReturnItems(items);
+    const defaults: Record<string, string> = {};
+    for (const item of items) {
+      const returnable = Math.max(0, item.quantity - (item.returned_qty ?? 0));
+      defaults[item.id] = returnable > 0 ? String(returnable) : '0';
+    }
+    setReturnQty(defaults);
+    setRefundMethod(sale.credit_amount > 0 && sale.customer_id ? 'Credit Adjustment' : 'Cash');
+    setReturnReason('');
+  }
+
+  async function submitReturn(e: FormEvent) {
+    e.preventDefault();
+    if (!supabase || !returnSale) return;
+    const payloadItems = returnItems
+      .map((item) => ({ sale_item_id: item.id, quantity: Number(returnQty[item.id] || 0) }))
+      .filter((i) => i.quantity > 0);
+    if (!payloadItems.length) {
+      setMessage('Enter a return quantity for at least one item.');
+      return;
+    }
+    setBusy(true);
+    const { error } = await supabase.rpc('process_sale_return', {
+      p_sale_id: returnSale.id,
+      p_items: payloadItems,
+      p_refund_method: refundMethod,
+      p_reason: returnReason.trim() || null,
+    });
+    setBusy(false);
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+    setReturnSale(null);
+    setMessage('Return processed. Stock and sale totals updated.');
+    await Promise.all([load(), onRefreshShop()]);
+  }
+
+  function exportExcel() {
+    const xml = buildExcelWorkbookXml([
+      {
+        name: 'Sales',
+        headers: ['Receipt #', 'Date', 'Payment', 'Subtotal', 'Discount', 'Tax', 'Total', 'Returned', 'Profit', 'Status'],
+        rows: sales.map((s) => [
+          s.receipt_number,
+          new Date(s.created_at).toLocaleString(),
+          s.payment_method,
+          s.subtotal,
+          s.discount,
+          s.tax,
+          s.total,
+          s.returned_amount,
+          s.profit,
+          s.status,
+        ]),
+      },
+      {
+        name: 'Expenses',
+        headers: ['Date', 'Title', 'Category', 'Amount', 'Note'],
+        rows: expenses.map((e) => [e.expense_date, e.title, e.category, e.amount, e.note ?? '']),
+      },
+      {
+        name: 'Inventory',
+        headers: ['Product', 'Category', 'Barcode', 'Unit', 'Sale Price', 'Purchase Price', 'Stock', 'Min Stock'],
+        rows: products.map((p) => [
+          p.name,
+          p.category_name ?? 'Uncategorised',
+          p.barcode ?? '',
+          p.unit,
+          p.sale_price,
+          p.purchase_price,
+          p.stock_quantity,
+          p.minimum_stock,
+        ]),
+      },
+    ]);
+    downloadTextFile(`framex-report-${effectiveRange.from}-to-${effectiveRange.to}.xls`, xml, 'application/vnd.ms-excel');
+  }
+
+  function exportSalesCsv() {
+    const csv = buildCsv(
+      ['Receipt #', 'Date', 'Payment', 'Subtotal', 'Discount', 'Tax', 'Total', 'Returned', 'Profit', 'Status'],
+      sales.map((s) => [
+        s.receipt_number,
+        new Date(s.created_at).toLocaleString(),
+        s.payment_method,
+        s.subtotal,
+        s.discount,
+        s.tax,
+        s.total,
+        s.returned_amount,
+        s.profit,
+        s.status,
+      ]),
+    );
+    downloadTextFile(`framex-sales-${effectiveRange.from}-to-${effectiveRange.to}.csv`, csv, 'text/csv;charset=utf-8');
+  }
+
+  return (
+    <div style={{ display: 'grid', gap: 18 }}>
+      <div className="report-toolbar">
+        <div className="range-pills">
+          {(['today', '7d', '30d', 'custom'] as const).map((r) => (
+            <button key={r} type="button" className={range === r ? 'chosen' : ''} onClick={() => setRange(r)}>
+              {r === 'today' ? 'Today' : r === '7d' ? 'Last 7 days' : r === '30d' ? 'Last 30 days' : 'Custom'}
+            </button>
+          ))}
+          {range === 'custom' && (
+            <>
+              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+              <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+            </>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button type="button" className="bt-btn" onClick={exportSalesCsv}><Download size={15} /> CSV</button>
+          <button type="button" className="green" onClick={exportExcel}><Download size={15} /> Export Excel</button>
+        </div>
+      </div>
+
+      {message && <p className="pos-message">{message}</p>}
+
+      <div className="stats">
+        <section className="stat"><span>₨</span><div><small>Net sales</small><b>{money(summary.netSales, shop.currency)}</b><em>{sales.length} bills</em></div></section>
+        <section className="stat"><span>◈</span><div><small>Gross profit</small><b>{money(summary.grossProfit, shop.currency)}</b><em>Before expenses</em></div></section>
+        <section className="stat"><span>⇣</span><div><small>Shop expenses</small><b>{money(summary.totalExpenses, shop.currency)}</b><em>{expenses.length} entries</em></div></section>
+        <section className="stat"><span>✓</span><div><small>Net profit</small><b>{money(summary.netProfit, shop.currency)}</b><em>Returns: {money(summary.totalReturns, shop.currency)}</em></div></section>
+      </div>
+
+      <div className="panel-split">
+        <section className="table-card">
+          <div className="card-title" style={{ marginBottom: 12 }}>
+            <div><b>Sales & Returns</b><small>Click receipt to print, or process a return</small></div>
+            <input className="inline-search" value={billSearch} onChange={(e) => setBillSearch(e.target.value)} placeholder="Search receipt #…" />
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+            {[...summary.byMethod.entries()].map(([m, amt]) => (
+              <span key={m} className="method-pill">{m}: <b>{money(amt, shop.currency)}</b></span>
+            ))}
+          </div>
+          {filteredSales.length ? filteredSales.map((s) => (
+            <div key={s.id} className="report-bill">
+              <div>
+                <b>#{s.receipt_number}</b>
+                <small>{new Date(s.created_at).toLocaleString()} · {s.payment_method}{s.status !== 'completed' ? ` · ${s.status}` : ''}</small>
+              </div>
+              <b>{money(s.total - s.returned_amount, shop.currency)}</b>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" className="mini-btn" onClick={() => viewReceipt(s)}><ReceiptText size={14} /> Receipt</button>
+                {s.status !== 'returned' && (
+                  <button type="button" className="mini-btn warn" onClick={() => openReturn(s)}><RotateCcw size={14} /> Return</button>
+                )}
+              </div>
+            </div>
+          )) : <p className="empty-copy">No bills found in this date range.</p>}
+        </section>
+
+        <section className="table-card">
+          <div className="card-title" style={{ marginBottom: 12 }}>
+            <div><b>Shop Expenses</b><small>Rent, electricity, salaries, supplies</small></div>
+          </div>
+          <form className="stack-form" onSubmit={addExpense} style={{ marginBottom: 16 }}>
+            <input required placeholder="Expense title (e.g. Electricity bill)" value={expenseForm.title} onChange={(e) => setExpenseForm({ ...expenseForm, title: e.target.value })} />
+            <div className="two-col">
+              <select value={expenseForm.category} onChange={(e) => setExpenseForm({ ...expenseForm, category: e.target.value })}>
+                <option>Utilities</option>
+                <option>Rent</option>
+                <option>Salaries</option>
+                <option>Transport</option>
+                <option>Supplies</option>
+                <option>General</option>
+              </select>
+              <input required type="number" min="0" step="0.01" placeholder="Amount" value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })} />
+            </div>
+            <div className="two-col">
+              <input type="date" value={expenseForm.date} onChange={(e) => setExpenseForm({ ...expenseForm, date: e.target.value })} />
+              <input placeholder="Note (optional)" value={expenseForm.note} onChange={(e) => setExpenseForm({ ...expenseForm, note: e.target.value })} />
+            </div>
+            <button type="submit" className="green" disabled={busy}>Add expense</button>
+          </form>
+          {expenses.length ? expenses.map((ex) => (
+            <div key={ex.id} className="report-bill">
+              <div>
+                <b>{ex.title}</b>
+                <small>{ex.expense_date} · {ex.category}{ex.note ? ` · ${ex.note}` : ''}</small>
+              </div>
+              <b>{money(ex.amount, shop.currency)}</b>
+              <button type="button" onClick={() => deleteExpense(ex.id)} style={{ color: '#c84545' }}><Trash2 size={15} /></button>
+            </div>
+          )) : <p className="empty-copy">No expenses recorded in this period.</p>}
+        </section>
+      </div>
+
+      {returnSale && (
+        <div className="modal" onClick={() => setReturnSale(null)}>
+          <div className="scan-modal" style={{ textAlign: 'left', width: 'min(520px,100%)' }} onClick={(e) => e.stopPropagation()}>
+            <button className="close" type="button" onClick={() => setReturnSale(null)}><X /></button>
+            <h2 style={{ margin: '0 0 8px' }}>Return items · #{returnSale.receipt_number}</h2>
+            <p>Returned quantities go straight back into stock.</p>
+            <form className="stack-form" onSubmit={submitReturn} style={{ marginTop: 12 }}>
+              {returnItems.map((item) => {
+                const maxRet = Math.max(0, item.quantity - (item.returned_qty ?? 0));
+                return (
+                  <div key={item.id} className="return-line">
+                    <div>
+                      <b>{item.product_name}</b>
+                      <small>Sold: {item.quantity} · Returned: {item.returned_qty ?? 0} · {money(item.unit_price, shop.currency)}</small>
+                    </div>
+                    <input
+                      type="number"
+                      min="0"
+                      max={maxRet}
+                      step="0.001"
+                      disabled={maxRet <= 0}
+                      value={returnQty[item.id] ?? '0'}
+                      onChange={(e) => setReturnQty({ ...returnQty, [item.id]: e.target.value })}
+                    />
+                  </div>
+                );
+              })}
+              <div className="two-col">
+                <label>Refund method
+                  <select value={refundMethod} onChange={(e) => setRefundMethod(e.target.value)}>
+                    <option>Cash</option>
+                    <option>JazzCash</option>
+                    <option>Card</option>
+                    {returnSale.customer_id && <option>Credit Adjustment</option>}
+                  </select>
+                </label>
+                <label>Reason (optional)
+                  <input value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Damaged / changed mind" />
+                </label>
+              </div>
+              <button type="submit" className="green wide" disabled={busy}>{busy ? 'Processing…' : 'Confirm return'}</button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

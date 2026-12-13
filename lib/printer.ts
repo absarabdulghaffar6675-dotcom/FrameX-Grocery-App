@@ -1,0 +1,143 @@
+import { money } from './format.ts';
+import type { Sale, ShopContext } from './types';
+
+export type ReceiptPayload = {
+  shop: Pick<ShopContext, 'shopName' | 'shopAddress' | 'shopPhone' | 'currency' | 'receiptFooter'>;
+  sale: Pick<Sale, 'receipt_number' | 'created_at' | 'subtotal' | 'discount' | 'tax' | 'total' | 'payment_method' | 'credit_amount' | 'paid_amount'>;
+  items: { name: string; qty: number; unitPrice: number; lineTotal: number }[];
+  customerName?: string | null;
+};
+
+function padLine(left: string, right: string, width = 32) {
+  const cleanLeft = left.slice(0, Math.max(1, width - right.length - 1));
+  const spaces = Math.max(1, width - cleanLeft.length - right.length);
+  return `${cleanLeft}${' '.repeat(spaces)}${right}`;
+}
+
+export function buildEscPosReceiptBytes(payload: ReceiptPayload): Uint8Array {
+  const lines: string[] = [];
+  const divider = '-'.repeat(32);
+
+  lines.push(payload.shop.shopName.toUpperCase());
+  if (payload.shop.shopAddress) lines.push(payload.shop.shopAddress);
+  if (payload.shop.shopPhone) lines.push(`Tel: ${payload.shop.shopPhone}`);
+  lines.push(divider);
+  lines.push(`Receipt: #${payload.sale.receipt_number}`);
+  lines.push(`Date: ${new Date(payload.sale.created_at).toLocaleString()}`);
+  if (payload.customerName) lines.push(`Customer: ${payload.customerName}`);
+  lines.push(`Pay: ${payload.sale.payment_method}`);
+  lines.push(divider);
+
+  for (const item of payload.items) {
+    lines.push(item.name.slice(0, 32));
+    lines.push(padLine(`  ${item.qty} x ${item.unitPrice.toFixed(0)}`, item.lineTotal.toFixed(0)));
+  }
+
+  lines.push(divider);
+  lines.push(padLine('Subtotal', money(payload.sale.subtotal, payload.shop.currency)));
+  if (payload.sale.discount > 0) {
+    lines.push(padLine('Discount', `-${money(payload.sale.discount, payload.shop.currency)}`));
+  }
+  if (payload.sale.tax > 0) {
+    lines.push(padLine('Tax', money(payload.sale.tax, payload.shop.currency)));
+  }
+  lines.push(padLine('TOTAL', money(payload.sale.total, payload.shop.currency)));
+  if (payload.sale.credit_amount > 0) {
+    lines.push(padLine('Paid', money(payload.sale.paid_amount, payload.shop.currency)));
+    lines.push(padLine('Credit (Khata)', money(payload.sale.credit_amount, payload.shop.currency)));
+  }
+  lines.push(divider);
+  lines.push(payload.shop.receiptFooter || 'Thank you for shopping!');
+  lines.push('Powered by FrameX POS');
+  lines.push('\n\n\n');
+
+  const encoder = new TextEncoder();
+  const init = new Uint8Array([0x1b, 0x40]); // ESC @
+  const body = encoder.encode(lines.join('\n'));
+  const cut = new Uint8Array([0x1d, 0x56, 0x41, 0x03]); // GS V A 3
+
+  const out = new Uint8Array(init.length + body.length + cut.length);
+  out.set(init, 0);
+  out.set(body, init.length);
+  out.set(cut, init.length + body.length);
+  return out;
+}
+
+type BluetoothLikeCharacteristic = {
+  properties: { write?: boolean; writeWithoutResponse?: boolean };
+  writeValue: (value: BufferSource) => Promise<void>;
+  writeValueWithoutResponse?: (value: BufferSource) => Promise<void>;
+};
+
+let connectedCharacteristic: BluetoothLikeCharacteristic | null = null;
+let connectedPrinterName = '';
+
+export function isWebBluetoothSupported() {
+  return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+}
+
+export function getConnectedPrinterName() {
+  return connectedPrinterName;
+}
+
+export async function connectBluetoothPrinter(): Promise<string> {
+  if (!isWebBluetoothSupported()) {
+    throw new Error('Web Bluetooth is not supported in this browser. Use Chrome/Edge on Android or desktop, or use Print Receipt.');
+  }
+  const nav = navigator as unknown as {
+    bluetooth: {
+      requestDevice: (opts: unknown) => Promise<{
+        name?: string;
+        gatt?: {
+          connect: () => Promise<{
+            getPrimaryServices: () => Promise<{
+              getCharacteristics: () => Promise<BluetoothLikeCharacteristic[]>;
+            }[]>;
+          }>;
+        };
+      }>;
+    };
+  };
+
+  const device = await nav.bluetooth.requestDevice({
+    acceptAllDevices: true,
+    optionalServices: [
+      '000018f0-0000-1000-8000-00805f9b34fb',
+      '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+      'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+    ],
+  });
+
+  if (!device.gatt) throw new Error('Selected printer has no GATT service.');
+  const server = await device.gatt.connect();
+  const services = await server.getPrimaryServices();
+
+  for (const service of services) {
+    const chars = await service.getCharacteristics();
+    const writable = chars.find((c) => c.properties.writeWithoutResponse || c.properties.write);
+    if (writable) {
+      connectedCharacteristic = writable;
+      connectedPrinterName = device.name || 'Thermal Printer';
+      return connectedPrinterName;
+    }
+  }
+
+  throw new Error('No writable print characteristic was found on that Bluetooth device.');
+}
+
+export async function printViaBluetooth(payload: ReceiptPayload) {
+  if (!connectedCharacteristic) {
+    await connectBluetoothPrinter();
+  }
+  if (!connectedCharacteristic) throw new Error('Printer is not connected.');
+  const bytes = buildEscPosReceiptBytes(payload);
+  // Chunk at 128 bytes for BLE MTU compatibility
+  for (let offset = 0; offset < bytes.length; offset += 128) {
+    const chunk = bytes.slice(offset, offset + 128);
+    if (connectedCharacteristic.properties.writeWithoutResponse && connectedCharacteristic.writeValueWithoutResponse) {
+      await connectedCharacteristic.writeValueWithoutResponse(chunk);
+    } else {
+      await connectedCharacteristic.writeValue(chunk);
+    }
+  }
+}

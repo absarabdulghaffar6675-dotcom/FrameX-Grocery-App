@@ -1,0 +1,388 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  BarChart3,
+  Bell,
+  Boxes,
+  ChevronDown,
+  ClipboardList,
+  Download,
+  Grid2X2,
+  PackagePlus,
+  RefreshCw,
+  Settings,
+  ShoppingCart,
+  Users,
+} from 'lucide-react';
+import { CustomersPanel } from '../components/customers-panel';
+import { DashboardPanel } from '../components/dashboard-panel';
+import { PosPanel } from '../components/pos-panel';
+import { ReceiptModal } from '../components/receipt-modal';
+import { ReportsPanel } from '../components/reports-panel';
+import { SettingsPanel } from '../components/settings-panel';
+import { initials } from '../lib/format';
+import {
+  applyQueuedStockDeductions,
+  loadQueuedSales,
+  removeQueuedSale,
+  saveOfflineSnapshot,
+} from '../lib/offline-queue';
+import type { ReceiptPayload } from '../lib/printer';
+import {
+  loadCategories,
+  loadCustomers,
+  loadDashboard,
+  loadHeldBills,
+  loadProducts,
+  loadSaleItems,
+  requireShop,
+} from '../lib/shop';
+import { supabase } from '../lib/supabase/client';
+import type { CartLine, Customer, DashboardData, HeldBill, Product, Sale, ShopContext } from '../lib/types';
+
+const nav = [
+  [Grid2X2, 'Dashboard'],
+  [ShoppingCart, 'POS Billing'],
+  [Boxes, 'Products'],
+  [ClipboardList, 'Inventory'],
+  [Users, 'Customers'],
+  [BarChart3, 'Reports'],
+  [Settings, 'Settings'],
+] as const;
+
+const emptyDash: DashboardData = {
+  todaySales: 0,
+  todayProfit: 0,
+  todayBills: 0,
+  todayItems: 0,
+  yesterdaySales: 0,
+  weekSales: 0,
+  weekBars: [0, 0, 0, 0, 0, 0, 0],
+  lowStock: [],
+  expiringBatches: [],
+  recentBills: [],
+  topProducts: [],
+};
+
+export default function Home() {
+  const [tab, setTab] = useState('Dashboard');
+  const [shop, setShop] = useState<ShopContext | null>(null);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [dashboard, setDashboard] = useState<DashboardData>(emptyDash);
+  const [receiptToast, setReceiptToast] = useState('');
+  const [activeReceipt, setActiveReceipt] = useState<ReceiptPayload | null>(null);
+  const [online, setOnline] = useState(true);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null);
+  const [message, setMessage] = useState('');
+  const [greeting, setGreeting] = useState('Welcome');
+  const [dateLabel, setDateLabel] = useState('TODAY');
+
+  const refresh = useCallback(async () => {
+    try {
+      const context = await requireShop();
+      setShop(context);
+      const [nextProducts, nextCategories, nextCustomers, nextHeld] = await Promise.all([
+        loadProducts(),
+        loadCategories(),
+        loadCustomers(),
+        loadHeldBills(),
+      ]);
+      const queue = loadQueuedSales();
+      setQueuedCount(queue.length);
+      const adjustedProducts = applyQueuedStockDeductions(nextProducts, queue);
+      setProducts(adjustedProducts);
+      setCustomers(nextCustomers);
+      setHeldBills(nextHeld);
+      setDashboard(await loadDashboard(adjustedProducts));
+
+      if (navigator.onLine) {
+        saveOfflineSnapshot({
+          shop: context,
+          products: nextProducts,
+          categories: nextCategories,
+          customers: nextCustomers,
+        });
+      }
+    } catch (error) {
+      if (error instanceof Error && ['Signed out', 'Admin account', 'Subscription inactive'].includes(error.message)) return;
+      setMessage(error instanceof Error ? error.message : 'Could not load shop data');
+    }
+  }, []);
+
+  const syncOfflineSales = useCallback(async () => {
+    if (!supabase || !navigator.onLine) return;
+    const queue = loadQueuedSales();
+    if (!queue.length) {
+      setQueuedCount(0);
+      return;
+    }
+    setSyncing(true);
+    let synced = 0;
+    for (const item of queue) {
+      const { error } = await supabase.rpc('complete_sale', {
+        p_items: item.items.map((line) => ({ product_id: line.product_id, quantity: line.quantity })),
+        p_payment_method: item.paymentMethod,
+        p_discount: item.discount,
+        p_tax: item.tax,
+        p_customer_id: item.customerId,
+        p_credit_amount: item.creditAmount,
+      });
+      if (!error) {
+        removeQueuedSale(item.localId);
+        synced += 1;
+      } else {
+        setMessage(`Offline sync stopped on ${item.receiptNumber}: ${error.message}`);
+        break;
+      }
+    }
+    setSyncing(false);
+    setQueuedCount(loadQueuedSales().length);
+    if (synced > 0) {
+      setReceiptToast(`Synced ${synced} offline bill${synced === 1 ? '' : 's'} to Supabase.`);
+      await refresh();
+    }
+  }, [refresh]);
+
+  useEffect(() => {
+    setOnline(navigator.onLine);
+    setQueuedCount(loadQueuedSales().length);
+    refresh();
+
+    const onOnline = () => {
+      setOnline(true);
+      syncOfflineSales();
+    };
+    const onOffline = () => setOnline(false);
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as unknown as { prompt: () => Promise<void> });
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+    };
+  }, [refresh, syncOfflineSales]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get('tab');
+    if (requested) setTab(requested);
+    const now = new Date();
+    const hr = now.getHours();
+    setGreeting(hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening');
+    setDateLabel(now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase());
+  }, []);
+
+  function go(label: string) {
+    if (label === 'Products' || label === 'Inventory') {
+      location.href = label === 'Inventory' ? '/products?view=inventory' : '/products';
+      return;
+    }
+    setTab(label);
+  }
+
+  async function onSold(sale: Sale, payload: ReceiptPayload) {
+    setActiveReceipt(payload);
+    setReceiptToast(
+      sale.offline
+        ? `Offline bill #${sale.receipt_number} queued locally.`
+        : `Receipt #${sale.receipt_number} saved.`,
+    );
+    await refresh();
+  }
+
+  async function openRecentBill(sale: Sale) {
+    if (!shop) return;
+    const items = await loadSaleItems(sale.id);
+    const customer = customers.find((c) => c.id === sale.customer_id);
+    setActiveReceipt({
+      shop,
+      sale,
+      items: items.map((i) => ({
+        name: i.product_name,
+        qty: i.quantity,
+        unitPrice: i.unit_price,
+        lineTotal: i.line_total,
+      })),
+      customerName: customer?.name ?? null,
+    });
+  }
+
+  async function signOut() {
+    await supabase?.auth.signOut();
+    location.href = '/login';
+  }
+
+  return (
+    <main>
+      <aside className="sidebar">
+        <div className="brand">
+          <img
+            src={shop?.logoUrl || '/framex-logo.png'}
+            alt="FrameX"
+            style={{ width: 33, height: 33, objectFit: 'contain', borderRadius: 7 }}
+          />
+          <span>Frame<span>X</span></span>
+        </div>
+        <p className="shop"><b>{shop?.shopName ?? 'Your shop'}</b><small>{shop?.shopAddress || 'Pakistan'}</small></p>
+        <nav>
+          {nav.map(([Icon, label]) => (
+            <button onClick={() => go(label)} className={tab === label ? 'active' : ''} key={label} type="button">
+              <Icon size={20} />{label}
+            </button>
+          ))}
+        </nav>
+        <div className="upgrade">
+          <b>Grow with FrameX</b>
+          <small>Your subscription is active</small>
+          <button type="button" onClick={() => { location.href = '/subscription'; }}>Manage plan</button>
+        </div>
+        <button className="profile" type="button" onClick={signOut}>
+          <span>{initials(shop?.ownerName || 'FX')}</span>
+          <div><b>{shop?.ownerName ?? 'Shop Owner'}</b><small>Sign out</small></div>
+          <ChevronDown size={16} />
+        </button>
+      </aside>
+
+      <section className="content">
+        <header>
+          <div>
+            <p className="eyebrow">{dateLabel}</p>
+            <h1>{tab === 'Dashboard' ? `${greeting}, ${shop?.ownerName?.split(' ')[0] || 'there'}!` : tab}</h1>
+          </div>
+          <div className="head-actions">
+            {installPrompt && (
+              <button
+                type="button"
+                className="bt-btn"
+                onClick={async () => {
+                  await installPrompt.prompt();
+                  setInstallPrompt(null);
+                }}
+              >
+                <Download size={15} /> Install app
+              </button>
+            )}
+            {queuedCount > 0 && (
+              <button type="button" className="sync-pill" disabled={!online || syncing} onClick={syncOfflineSales}>
+                <RefreshCw size={14} /> {syncing ? 'Syncing…' : `Sync ${queuedCount} offline`}
+              </button>
+            )}
+            <button className="icon" type="button" onClick={() => setTab('Dashboard')} title="Alerts">
+              <Bell size={20} />
+              {(dashboard.lowStock.length > 0 || dashboard.expiringBatches.length > 0) && <i />}
+            </button>
+            <button className="icon" type="button" onClick={() => setTab('Settings')} title="Settings">
+              <Settings size={20} />
+            </button>
+            <button className={`online ${!online ? 'is-offline' : ''}`} type="button">
+              <span /> {online ? 'Online' : 'Offline'}
+            </button>
+          </div>
+        </header>
+
+        {message && <p className="pos-message">{message}</p>}
+
+        {tab === 'Dashboard' && (
+          <div className="screen-title">
+            <div>
+              <p className="eyebrow">{shop?.shopName ?? 'SHOP'}</p>
+              <h1>Today&apos;s overview</h1>
+            </div>
+            <button className="green" type="button" onClick={() => setTab('POS Billing')}><PackagePlus size={19} /> New bill</button>
+          </div>
+        )}
+
+        {tab === 'POS Billing' && (
+          <div className="screen-title">
+            <div>
+              <p className="eyebrow">POINT OF SALE</p>
+              <h1>New bill</h1>
+            </div>
+            <button className="green" type="button" onClick={() => { location.href = '/products'; }}>Add / manage products</button>
+          </div>
+        )}
+
+        {tab === 'Dashboard' && (
+          <DashboardPanel
+            data={dashboard}
+            currency={shop?.currency}
+            onOpenProducts={() => { location.href = '/products'; }}
+            onOpenInventory={() => { location.href = '/products?view=inventory'; }}
+            onOpenBill={openRecentBill}
+          />
+        )}
+
+        {tab === 'POS Billing' && (
+          <PosPanel
+            shop={shop}
+            products={products}
+            customers={customers}
+            heldBills={heldBills}
+            cart={cart}
+            setCart={setCart}
+            onSold={onSold}
+            onHeldChanged={refresh}
+            onCustomerAdded={refresh}
+            onProductAdded={refresh}
+            ready={Boolean(shop)}
+            online={online}
+          />
+        )}
+
+        {tab === 'Customers' && shop && (
+          <CustomersPanel shopId={shop.shopId} currency={shop.currency} customers={customers} onChange={refresh} />
+        )}
+
+        {tab === 'Reports' && shop && (
+          <ReportsPanel
+            shop={shop}
+            products={products}
+            customers={customers}
+            onOpenReceipt={setActiveReceipt}
+            onRefreshShop={refresh}
+          />
+        )}
+
+        {tab === 'Settings' && shop && (
+          <SettingsPanel shop={shop} onSaved={refresh} onSignOut={signOut} />
+        )}
+      </section>
+
+      <nav className="mobile-nav">
+        {nav.map(([Icon, label]) => (
+          <button onClick={() => go(label)} className={tab === label ? 'active' : ''} key={label} type="button">
+            <Icon size={18} /><span>{label === 'POS Billing' ? 'POS' : label}</span>
+          </button>
+        ))}
+      </nav>
+
+      {activeReceipt && (
+        <ReceiptModal
+          payload={activeReceipt}
+          logoUrl={shop?.logoUrl}
+          onClose={() => setActiveReceipt(null)}
+        />
+      )}
+
+      {receiptToast && (
+        <div className="toast">
+          <b>Saved</b>
+          <span>{receiptToast}</span>
+          <button type="button" onClick={() => setReceiptToast('')}>Dismiss</button>
+        </div>
+      )}
+    </main>
+  );
+}

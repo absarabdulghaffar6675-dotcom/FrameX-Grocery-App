@@ -1,0 +1,164 @@
+export type Category = { id: string; name: string };
+
+export type Product = {
+  id: string;
+  name: string;
+  barcode: string | null;
+  sale_price: number;
+  purchase_price: number;
+  stock_quantity: number;
+  minimum_stock: number;
+  unit: string;
+  category_id: string | null;
+  category_name: string | null;
+  image_url: string | null;
+};
+
+export type ProductBatch = {
+  id: string;
+  product_id: string;
+  product_name?: string;
+  batch_number: string;
+  quantity: number;
+  remaining_quantity: number;
+  purchase_price: number;
+  expiry_date: string | null;
+  received_at: string;
+};
+
+export type StockMovement = {
+  id: string;
+  product_id: string;
+  product_name?: string;
+  quantity: number;
+  reason: 'sale' | 'restock' | 'adjustment' | 'return';
+  note: string | null;
+  created_at: string;
+};
+
+export type CartLine = {
+  id: string;
+  name: string;
+  price: number;
+  purchase: number;
+  qty: number;
+  stock: number;
+  unit: string;
+  tone: string;
+  image_url?: string | null;
+};
+
+export type Customer = {
+  id: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  balance: number;
+  credit_limit: number;
+  created_at: string;
+};
+
+export type CustomerLedgerEntry = {
+  id: string;
+  customer_id: string;
+  sale_id: string | null;
+  entry_type: 'credit_sale' | 'payment' | 'return_credit' | 'adjustment';
+  amount: number;
+  note: string | null;
+  created_at: string;
+};
+
+export type HeldBill = {
+  id: string;
+  label: string;
+  customer_id: string | null;
+  items: CartLine[];
+  discount: number;
+  note: string | null;
+  created_at: string;
+};
+
+export type SaleItem = {
+  id: string;
+  sale_id: string;
+  product_id: string | null;
+  product_name: string;
+  quantity: number;
+  unit_price: number;
+  purchase_price: number;
+  line_total: number;
+  returned_qty?: number;
+};
+
+export type Sale = {
+  id: string;
+  receipt_number: string;
+  subtotal: number;
+  discount: number;
+  tax: number;
+  total: number;
+  profit: number;
+  item_count: number;
+  payment_method: string;
+  customer_id: string | null;
+  credit_amount: number;
+  paid_amount: number;
+  returned_amount: number;
+  status: 'completed' | 'partial_return' | 'returned';
+  created_at: string;
+  offline?: boolean;
+  items?: SaleItem[];
+};
+
+export type Expense = {
+  id: string;
+  title: string;
+  category: string;
+  amount: number;
+  expense_date: string;
+  note: string | null;
+  created_at: string;
+};
+
+export type ShopContext = {
+  shopId: string;
+  shopName: string;
+  shopAddress: string | null;
+  shopPhone: string | null;
+  currency: string;
+  ownerName: string;
+  ownerEmail: string | null;
+  taxEnabled: boolean;
+  taxRate: number;
+  receiptFooter: string;
+  logoUrl: string | null;
+};
+
+export type DashboardData = {
+  todaySales: number;
+  todayProfit: number;
+  todayBills: number;
+  todayItems: number;
+  yesterdaySales: number;
+  weekSales: number;
+  weekBars: number[];
+  lowStock: Product[];
+  expiringBatches: ProductBatch[];
+  recentBills: Sale[];
+  topProducts: { name: string; sold: number; revenue: number }[];
+};
+
+export type QueuedSale = {
+  localId: string;
+  receiptNumber: string;
+  createdAt: string;
+  items: { product_id: string; product_name: string; quantity: number; unit_price: number; purchase_price: number }[];
+  paymentMethod: string;
+  discount: number;
+  tax: number;
+  customerId: string | null;
+  creditAmount: number;
+  subtotal: number;
+  total: number;
+  profit: number;
+};
