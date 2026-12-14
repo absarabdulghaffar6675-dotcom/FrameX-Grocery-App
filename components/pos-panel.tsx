@@ -162,9 +162,21 @@ export function PosPanel({
   }
 
   function setQuantity(index: number, raw: string) {
+    if (raw === '') {
+      setCart((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: 0 } : line));
+      return;
+    }
     const next = Number(raw);
-    if (!Number.isFinite(next) || next <= 0) return;
+    if (!Number.isFinite(next) || next < 0) return;
     setCart((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: Math.min(line.stock, next) } : line));
+  }
+
+  function validateQuantity(index: number) {
+    setCart((current) => current.map((line, lineIndex) => {
+      if (lineIndex !== index) return line;
+      const minimum = ['kg', 'liter'].includes(line.unit) ? 0.001 : line.unit === 'gram' || line.unit === 'milliliter' ? 1 : 1;
+      return line.qty > 0 ? line : { ...line, qty: minimum };
+    }));
   }
 
   function switchUnit(index: number, nextUnit: string) {
@@ -490,7 +502,7 @@ export function PosPanel({
               <div className="line-name"><b>{line.name}</b><small>{money(line.price, currency)}</small></div>
               <div className="quantity">
                 <button type="button" onClick={() => changeQty(index, -1)}><Minus size={13} /></button>
-                <input aria-label={`${line.name} quantity`} type="number" min="0.001" step={['kg','gram','liter','milliliter'].includes(line.unit) ? '0.001' : '1'} value={line.qty} onChange={(e) => setQuantity(index, e.target.value)} />
+                <input aria-label={`${line.name} quantity`} type="number" min="0.001" step={['kg','gram','liter','milliliter'].includes(line.unit) ? '0.001' : '1'} value={line.qty === 0 ? '' : line.qty} onChange={(e) => setQuantity(index, e.target.value)} onBlur={() => validateQuantity(index)} />
                 <button type="button" onClick={() => changeQty(index, 1)}><Plus size={13} /></button>
               </div>
               {['kg','gram','liter','milliliter'].includes(line.unit) && <select className="cart-unit" aria-label={`${line.name} unit`} value={line.unit} onChange={(e) => switchUnit(index, e.target.value)}>{(line.unit === 'kg' || line.unit === 'gram') ? <><option value="kg">kg</option><option value="gram">g</option></> : <><option value="liter">L</option><option value="milliliter">ml</option></>}</select>}

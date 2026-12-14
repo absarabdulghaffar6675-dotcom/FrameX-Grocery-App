@@ -1,5 +1,5 @@
 'use client';
-import { CalendarDays, ChevronDown, Download, ReceiptText, TrendingUp, WalletCards } from 'lucide-react';
+import { ChevronDown, TrendingUp } from 'lucide-react';
 import { money, productTone } from '../lib/format';
 import type { DashboardData, Sale } from '../lib/types';
 
@@ -33,26 +33,16 @@ export function DashboardPanel({
 
   return (
     <>
-      <div className="dash-actions">
-        <div className="dash-period"><button className="active">Today</button><button>Yesterday</button><button>Week</button><button>Month</button><button>Year</button></div>
-        <button className="dash-calendar"><CalendarDays size={15} /> Calendar</button>
-        <button className="dash-export"><Download size={15} /> Export report</button>
-      </div>
-      <div className="reference-stats">
-        <Stat icon="₨" label="Today sales" value={money(data.todaySales, currency)} change={change} />
-        <Stat icon="▣" label="Total orders" value={String(data.todayBills)} change="Completed today" />
+      <div className="stats">
+        <Stat icon="₨" label="Today’s sales" value={money(data.todaySales, currency)} change={change} />
+        <Stat icon="◈" label="Today’s profit" value={money(data.todayProfit, currency)} change="Live from completed bills" />
+        <Stat icon="▣" label="Bills completed" value={String(data.todayBills)} change={`${data.todayBills} today`} />
         <Stat icon="⌁" label="Items sold" value={String(data.todayItems)} change="From today’s receipts" />
       </div>
-      <div className="sales-type-cards">
-        <section className="sales-type sale-cash"><WalletCards size={25}/><div><small>Cash sales</small><b>{money(data.todaySales, currency)}</b></div></section>
-        <section className="sales-type sale-profit"><TrendingUp size={25}/><div><small>Today profit</small><b>{money(data.todayProfit, currency)}</b></div></section>
-        <section className="sales-type sale-bills"><ReceiptText size={25}/><div><small>Completed bills</small><b>{data.todayBills}</b></div></section>
-      </div>
-      <div className="dash-grid dashboard-main-grid">
-        <section className="chart-card reference-chart">
+      <div className="dash-grid">
+        <section className="chart-card">
           <div className="card-title">
-            <div><b>Revenue Analysis</b><small>Last 7 days based on completed receipts</small></div>
-            <span className="period-sales"><TrendingUp size={14}/> Period sales: <b>{money(data.weekSales, currency)}</b></span>
+            <div><b>Sales overview</b><small>Last 7 days</small></div>
           </div>
           <div className="chart-summary">
             <b>{money(data.weekSales, currency)}</b>
@@ -120,7 +110,7 @@ export function DashboardPanel({
 
 function Stat({ icon, label, value, change }: { icon: string; label: string; value: string; change: string }) {
   return (
-    <section className="stat reference-stat">
+    <section className="stat">
       <span>{icon}</span>
       <div>
         <small>{label}</small>
