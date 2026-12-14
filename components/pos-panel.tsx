@@ -74,6 +74,12 @@ export function PosPanel({
     taxEnabled: shop?.taxEnabled ?? false,
     taxRate: shop?.taxRate ?? 0,
   }), [cart, discountType, discountInput, shop]);
+  const cartQuantityLabel = useMemo(() => cart.map((line) => `${line.qty} ${line.unit}`).join(', '), [cart]);
+
+  function storedQuantity(line: CartLine) {
+    if (line.unit === 'gram' || line.unit === 'milliliter') return line.qty / 1000;
+    return line.qty;
+  }
 
   useEffect(() => {
     if (method === 'Credit' && !customerId && customers.length === 1) {
@@ -343,7 +349,7 @@ export function PosPanel({
         items: cart.map((line) => ({
           product_id: line.id,
           product_name: line.name,
-          quantity: line.qty,
+          quantity: storedQuantity(line),
           unit_price: line.price,
           purchase_price: line.purchase,
         })),
@@ -394,7 +400,7 @@ export function PosPanel({
     setBusy(true);
     setMessage('');
     const { data, error } = await supabase.rpc('complete_sale', {
-      p_items: cart.map((line) => ({ product_id: line.id, quantity: line.qty })),
+      p_items: cart.map((line) => ({ product_id: line.id, quantity: storedQuantity(line) })),
       p_payment_method: method,
       p_discount: totals.discount,
       p_tax: totals.tax,
@@ -482,7 +488,7 @@ export function PosPanel({
         <div className="cart-top">
           <div>
             <b>Current bill</b>
-            <small>{cart.length} items · {totals.itemCount} qty</small>
+            <small>{cart.length} item{cart.length === 1 ? '' : 's'}{cart.length ? ` · ${cartQuantityLabel}` : ''}</small>
           </div>
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             <button type="button" className="hold-btn" onClick={() => setShowHeld(true)}>
