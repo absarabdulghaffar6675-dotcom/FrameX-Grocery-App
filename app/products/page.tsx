@@ -1,16 +1,15 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { InventoryPanel, ProductsPanel } from '../../components/products-panel';
-import { loadBatches, loadCategories, loadProducts, loadStockMovements, requireShop } from '../../lib/shop';
+import { loadCategories, loadProducts, loadStockMovements, requireShop } from '../../lib/shop';
 import { supabase } from '../../lib/supabase/client';
-import type { Category, Product, ProductBatch, StockMovement } from '../../lib/types';
+import type { Category, Product, StockMovement } from '../../lib/types';
 import styles from './products.module.css';
 
 export default function ProductsPage() {
   const [shopId, setShopId] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [batches, setBatches] = useState<ProductBatch[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [tab, setTab] = useState<'Catalogue' | 'Inventory'>('Catalogue');
   const [initialBarcode, setInitialBarcode] = useState('');
@@ -20,15 +19,13 @@ export default function ProductsPage() {
     try {
       const shop = await requireShop();
       setShopId(shop.shopId);
-      const [nextProducts, nextCategories, nextBatches, nextMovements] = await Promise.all([
+      const [nextProducts, nextCategories, nextMovements] = await Promise.all([
         loadProducts(),
         loadCategories(),
-        loadBatches(),
         loadStockMovements(),
       ]);
       setProducts(nextProducts);
       setCategories(nextCategories);
-      setBatches(nextBatches);
       setMovements(nextMovements);
     } catch (error) {
       if (error instanceof Error && ['Signed out', 'Admin account', 'Subscription inactive'].includes(error.message)) return;
@@ -60,30 +57,6 @@ export default function ProductsPage() {
     await load();
   }
 
-  async function receiveBatch(input: {
-    productId: string;
-    quantity: number;
-    batchNumber: string;
-    expiryDate: string;
-    purchasePrice: string;
-    note: string;
-  }) {
-    if (!supabase) return;
-    const { error } = await supabase.rpc('receive_stock_batch', {
-      p_product_id: input.productId,
-      p_quantity: input.quantity,
-      p_batch_number: input.batchNumber || null,
-      p_expiry_date: input.expiryDate || null,
-      p_purchase_price: input.purchasePrice ? Number(input.purchasePrice) : null,
-      p_note: input.note || null,
-    });
-    if (error) {
-      setMessage(error.message);
-      return;
-    }
-    setMessage('Batch received and stock updated.');
-    await load();
-  }
 
   return (
     <main className={styles.page}>
@@ -96,13 +69,13 @@ export default function ProductsPage() {
       </header>
       <div className={styles.tabs}>
         <button className={tab === 'Catalogue' ? styles.active : ''} onClick={() => setTab('Catalogue')}>Catalogue</button>
-        <button className={tab === 'Inventory' ? styles.active : ''} onClick={() => setTab('Inventory')}>Inventory & Batches</button>
+        <button className={tab === 'Inventory' ? styles.active : ''} onClick={() => setTab('Inventory')}>Inventory</button>
         <button onClick={() => { location.href = '/'; }}>Dashboard</button>
       </div>
       {message && <p className={styles.message}>{message}</p>}
       {tab === 'Catalogue'
-        ? <ProductsPanel shopId={shopId} products={products} categories={categories} batches={batches} initialBarcode={initialBarcode} onChange={load} />
-        : <InventoryPanel products={products} batches={batches} movements={movements} onRestock={restock} onReceiveBatch={receiveBatch} />}
+        ? <ProductsPanel shopId={shopId} products={products} categories={categories} initialBarcode={initialBarcode} onChange={load} />
+        : <InventoryPanel products={products} movements={movements} onRestock={restock} />}
     </main>
   );
 }

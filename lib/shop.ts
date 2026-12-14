@@ -104,7 +104,7 @@ export async function loadProducts(): Promise<Product[]> {
   if (!supabase) return [];
   const { data, error } = await supabase
     .from('products')
-    .select('id,name,barcode,sale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,categories(name)')
+    .select('id,name,barcode,sale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date,categories(name)')
     .order('name');
   if (error) {
     if (isNetworkFailure(error)) return loadOfflineSnapshot()?.products ?? [];
@@ -124,6 +124,7 @@ export async function loadProducts(): Promise<Product[]> {
       category_id: item.category_id,
       category_name: categoryName(item.categories),
       image_url: item.image_url ?? null,
+      expiry_date: item.expiry_date ?? null,
     };
   });
 }

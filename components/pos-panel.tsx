@@ -49,6 +49,7 @@ export function PosPanel({
   const [showHeld, setShowHeld] = useState(false);
   const [showQuickCustomer, setShowQuickCustomer] = useState(false);
   const [newCustomer, setNewCustomer] = useState({ name: '', phone: '' });
+  const [walkIn, setWalkIn] = useState({ name: '', phone: '' });
   const [quickAdd, setQuickAdd] = useState<{ barcode: string; name: string; price: string; stock: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -329,7 +330,16 @@ export function PosPanel({
       return;
     }
 
-    const selectedCustomer = customers.find((c) => c.id === customerId);
+    let resolvedCustomerId = customerId;
+    let resolvedCustomerName = customers.find((c) => c.id === customerId)?.name ?? null;
+    let resolvedCustomerPhone = customers.find((c) => c.id === customerId)?.phone ?? null;
+    if (!resolvedCustomerId && walkIn.name.trim() && supabase && shop) {
+      const { data: createdCustomer, error: customerError } = await supabase.from('customers').insert({ shop_id: shop.shopId, name: walkIn.name.trim(), phone: walkIn.phone.trim() || null }).select('id,name,phone').single();
+      if (customerError) { setMessage(customerError.message); return; }
+      resolvedCustomerId = createdCustomer.id;
+      resolvedCustomerName = createdCustomer.name;
+      resolvedCustomerPhone = createdCustomer.phone;
+    }
     const itemsSnapshot = cart.map((line) => ({
       name: line.name,
       qty: line.qty,
@@ -356,7 +366,7 @@ export function PosPanel({
         paymentMethod: method,
         discount: totals.discount,
         tax: totals.tax,
-        customerId: customerId || null,
+        customerId: resolvedCustomerId || null,
         creditAmount,
         subtotal: totals.subtotal,
         total: totals.total,
@@ -373,7 +383,7 @@ export function PosPanel({
         profit: totals.profit,
         item_count: totals.itemCount,
         payment_method: method,
-        customer_id: customerId || null,
+        customer_id: resolvedCustomerId || null,
         credit_amount: creditAmount,
         paid_amount: totals.total - creditAmount,
         returned_amount: 0,
@@ -386,13 +396,15 @@ export function PosPanel({
       setDiscountInput('');
       setPartialCredit('');
       setCustomerId('');
+      setWalkIn({ name: '', phone: '' });
       setMethod('Cash');
 
       await onSold(offlineSale, {
         shop,
         sale: offlineSale,
         items: itemsSnapshot,
-        customerName: selectedCustomer?.name ?? null,
+        customerName: resolvedCustomerName,
+        customerPhone: resolvedCustomerPhone,
       });
       return;
     }
@@ -404,7 +416,7 @@ export function PosPanel({
       p_payment_method: method,
       p_discount: totals.discount,
       p_tax: totals.tax,
-      p_customer_id: customerId || null,
+      p_customer_id: resolvedCustomerId || null,
       p_credit_amount: creditAmount,
     });
     setBusy(false);
@@ -424,13 +436,15 @@ export function PosPanel({
     setDiscountInput('');
     setPartialCredit('');
     setCustomerId('');
+    setWalkIn({ name: '', phone: '' });
     setMethod('Cash');
 
     await onSold(sale, {
       shop,
       sale,
       items: itemsSnapshot,
-      customerName: selectedCustomer?.name ?? null,
+      customerName: resolvedCustomerName,
+      customerPhone: resolvedCustomerPhone,
     });
   }
 
@@ -532,6 +546,8 @@ export function PosPanel({
             </select>
             <button type="button" onClick={() => setShowQuickCustomer((v) => !v)}>+ Walk-in name</button>
           </div>
+
+          {!customerId && <div className="walkin-fields"><input placeholder="Walk-in name (optional)" value={walkIn.name} onChange={(e) => setWalkIn({ ...walkIn, name: e.target.value })} /><input placeholder="Phone (optional)" value={walkIn.phone} onChange={(e) => setWalkIn({ ...walkIn, phone: e.target.value })} /></div>}
 
           {showQuickCustomer && (
             <form className="quick-customer-form" onSubmit={addQuickCustomer}>

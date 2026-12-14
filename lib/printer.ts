@@ -6,6 +6,7 @@ export type ReceiptPayload = {
   sale: Pick<Sale, 'receipt_number' | 'created_at' | 'subtotal' | 'discount' | 'tax' | 'total' | 'payment_method' | 'credit_amount' | 'paid_amount'>;
   items: { name: string; qty: number; unit?: string; unitPrice: number; lineTotal: number }[];
   customerName?: string | null;
+  customerPhone?: string | null;
 };
 
 async function writeToConnectedPrinter(bytes: Uint8Array) {
@@ -41,7 +42,7 @@ export function buildEscPosReceiptBytes(payload: ReceiptPayload): Uint8Array {
   lines.push(divider);
   lines.push(`Receipt: #${payload.sale.receipt_number}`);
   lines.push(`Date: ${new Date(payload.sale.created_at).toLocaleString()}`);
-  if (payload.customerName) lines.push(`Customer: ${payload.customerName}`);
+  if (payload.customerName || payload.customerPhone) lines.push(`Customer: ${payload.customerName || 'Walk-in'}${payload.customerPhone ? ` (${payload.customerPhone})` : ''}`);
   lines.push(`Pay: ${payload.sale.payment_method}`);
   lines.push(divider);
 

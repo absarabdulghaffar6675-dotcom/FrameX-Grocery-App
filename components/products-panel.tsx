@@ -5,7 +5,7 @@ import { BarcodeScannerModal } from './barcode-scanner-modal';
 import { BarcodeLabelModal } from './barcode-label-modal';
 import { generateEan13Barcode } from '../lib/barcode';
 import { supabase } from '../lib/supabase/client';
-import type { Category, Product, ProductBatch, StockMovement } from '../lib/types';
+import type { Category, Product, StockMovement } from '../lib/types';
 import styles from '../app/products/products.module.css';
 
 const blank = {
@@ -18,6 +18,7 @@ const blank = {
   unit: 'piece',
   category_id: '',
   image_url: '',
+  expiry_date: '',
 };
 
 const units = ['piece', 'pack', 'kg', 'gram', 'liter', 'milliliter'];
@@ -26,14 +27,12 @@ export function ProductsPanel({
   shopId,
   products,
   categories,
-  batches,
   initialBarcode,
   onChange,
 }: {
   shopId: string;
   products: Product[];
   categories: Category[];
-  batches: ProductBatch[];
   initialBarcode?: string;
   onChange: () => Promise<void> | void;
 }) {
@@ -60,15 +59,6 @@ export function ProductsPanel({
     () => products.filter((product) => `${product.name} ${product.barcode ?? ''} ${product.category_name ?? ''}`.toLowerCase().includes(query.toLowerCase())),
     [products, query],
   );
-  const expiryByProduct = useMemo(() => {
-    const map = new Map<string, ProductBatch>();
-    for (const batch of batches) {
-      if (!batch.expiry_date) continue;
-      const previous = map.get(batch.product_id);
-      if (!previous || batch.expiry_date < (previous.expiry_date || '9999-12-31')) map.set(batch.product_id, batch);
-    }
-    return map;
-  }, [batches]);
   const today = new Date().toISOString().slice(0, 10);
   const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
 
@@ -86,6 +76,7 @@ export function ProductsPanel({
       unit: product.unit,
       category_id: product.category_id ?? '',
       image_url: product.image_url ?? '',
+      expiry_date: product.expiry_date ?? '',
     });
     setMessage('');
   }
@@ -136,6 +127,7 @@ export function ProductsPanel({
       minimum_stock: Number(form.minimum_stock),
       unit: form.unit,
       image_url: imageUrl,
+      expiry_date: form.expiry_date || null,
       ...(editingId ? {} : { stock_quantity: Number(form.stock_quantity) }),
     };
 
@@ -236,7 +228,7 @@ export function ProductsPanel({
             <span>Rs. {product.sale_price.toLocaleString()}</span>
             <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}>
               <b>{product.stock_quantity} {product.unit}</b>
-              {(() => { const batch = expiryByProduct.get(product.id); if (!batch) return <small className={styles.noExpiry}>No expiry date</small>; const expired = Boolean(batch.expiry_date && batch.expiry_date <= today); const expiring = Boolean(batch.expiry_date && batch.expiry_date <= soon); return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring soon' : 'Expiry'}: {batch.expiry_date}</small>; })()}
+              {(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry date</small>; const expired = product.expiry_date <= today; const expiring = product.expiry_date <= soon; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring soon' : 'Expiry'}: {product.expiry_date}</small>; })()}
             </span>
             <span className={styles.actions}>
               <button type="button" onClick={() => startEdit(product)}>Edit</button>
@@ -265,6 +257,7 @@ export function ProductsPanel({
             <label>Sale price<input required min="0" step="0.01" type="number" value={form.sale_price} onChange={(event) => setForm({ ...form, sale_price: event.target.value })} /></label>
             <label>Purchase price<input min="0" step="0.01" type="number" value={form.purchase_price} onChange={(event) => setForm({ ...form, purchase_price: event.target.value })} /></label>
           </div>
+          <label>Expiry date <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small><input type="date" value={form.expiry_date} onChange={(event) => setForm({ ...form, expiry_date: event.target.value })} /></label>
           <div className={styles.grid}>
             <label>{editingId ? 'Current stock' : 'Opening stock'}
               <input min="0" step="0.001" type="number" disabled={Boolean(editingId)} value={form.stock_quantity} onChange={(event) => setForm({ ...form, stock_quantity: event.target.value })} />
@@ -346,59 +339,20 @@ export function ProductsPanel({
 
 export function InventoryPanel({
   products,
-  batches,
   movements,
   onRestock,
-  onReceiveBatch,
 }: {
   products: Product[];
-  batches: ProductBatch[];
   movements: StockMovement[];
   onRestock: (id: string, qty: number) => Promise<void>;
-  onReceiveBatch: (input: {
-    productId: string;
-    quantity: number;
-    batchNumber: string;
-    expiryDate: string;
-    purchasePrice: string;
-    note: string;
-  }) => Promise<void>;
 }) {
   const [qty, setQty] = useState<Record<string, string>>({});
-  const [batchForm, setBatchForm] = useState({
-    productId: products[0]?.id ?? '',
-    quantity: '10',
-    batchNumber: '',
-    expiryDate: '',
-    purchasePrice: '',
-    note: '',
-  });
-  const [busy, setBusy] = useState(false);
 
   const low = products.filter((product) => product.stock_quantity <= product.minimum_stock);
   const todayStr = new Date().toISOString().slice(0, 10);
   const inThirtyDays = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
-  const batchByProduct = useMemo(() => {
-    const map = new Map<string, ProductBatch>();
-    for (const batch of batches) {
-      if (!batch.expiry_date) continue;
-      const current = map.get(batch.product_id);
-      if (!current || batch.expiry_date < (current.expiry_date || '9999-12-31')) map.set(batch.product_id, batch);
-    }
-    return map;
-  }, [batches]);
-  const expiredCount = [...batchByProduct.values()].filter((batch) => batch.expiry_date && batch.expiry_date <= todayStr).length;
-  const expiringCount = [...batchByProduct.values()].filter((batch) => batch.expiry_date && batch.expiry_date > todayStr && batch.expiry_date <= inThirtyDays).length;
-
-  async function submitBatch(e: FormEvent) {
-    e.preventDefault();
-    const pid = batchForm.productId || products[0]?.id;
-    if (!pid) return;
-    setBusy(true);
-    await onReceiveBatch({ ...batchForm, productId: pid, quantity: Number(batchForm.quantity) });
-    setBusy(false);
-    setBatchForm((prev) => ({ ...prev, batchNumber: '', expiryDate: '', purchasePrice: '', note: '' }));
-  }
+  const expiredCount = products.filter((p) => p.expiry_date && p.expiry_date <= todayStr).length;
+  const expiringCount = products.filter((p) => p.expiry_date && p.expiry_date > todayStr && p.expiry_date <= inThirtyDays).length;
 
   return (
     <div className={styles.inventoryWrap}>
@@ -408,7 +362,7 @@ export function InventoryPanel({
         <div><small>Expiring soon</small><b className={expiringCount ? styles.warnText : ''}>{expiringCount}</b><span>within 30 days</span></div>
         <div><small>Expired products</small><b className={expiredCount ? styles.dangerText : ''}>{expiredCount}</b><span>not for sale</span></div>
       </div>
-      <div className={styles.layout}>
+      <div>
         <section className={styles.card}>
           <div className={styles.toolbar}>
             <div><p className="eyebrow">LIVE INVENTORY</p><p className={styles.note}>{low.length} product{low.length === 1 ? '' : 's'} at or below minimum stock.</p></div>
@@ -424,7 +378,7 @@ export function InventoryPanel({
               </span>
               <span>{product.minimum_stock} {product.unit}</span>
               <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}><b>{product.stock_quantity}</b> {product.unit}</span>
-              <span>{(() => { const batch = batchByProduct.get(product.id); if (!batch) return <small className={styles.noExpiry}>No expiry</small>; const expired = Boolean(batch.expiry_date && batch.expiry_date <= todayStr); const expiring = Boolean(batch.expiry_date && batch.expiry_date <= inThirtyDays); return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Good'} · {batch.expiry_date}</small>; })()}</span>
+              <span>{(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date <= todayStr; const expiring = product.expiry_date <= inThirtyDays; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring soon' : 'Good'} · {product.expiry_date}</small>; })()}</span>
               <span>
                 <input
                   className={styles.qty}
@@ -441,64 +395,9 @@ export function InventoryPanel({
           ))}
           {!products.length && <p className={styles.empty}>Add products first, then restock from this list.</p>}
         </section>
-
-        <aside className={styles.card}>
-          <p className="eyebrow">STOCK RECEIVING</p>
-          <h2>Add stock & expiry date</h2>
-          <form className={styles.form} onSubmit={submitBatch}>
-            <label>Product
-              <select
-                required
-                value={batchForm.productId || products[0]?.id || ''}
-                onChange={(e) => setBatchForm({ ...batchForm, productId: e.target.value })}
-              >
-                {products.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.stock_quantity} {p.unit})</option>)}
-              </select>
-            </label>
-            <div className={styles.grid}>
-              <label>Quantity
-                <input required min="0.001" step="0.001" type="number" value={batchForm.quantity} onChange={(e) => setBatchForm({ ...batchForm, quantity: e.target.value })} />
-              </label>
-              <label>Reference number
-                <input placeholder="Auto if blank" value={batchForm.batchNumber} onChange={(e) => setBatchForm({ ...batchForm, batchNumber: e.target.value })} />
-              </label>
-            </div>
-            <div className={styles.grid}>
-              <label>Expiry date
-                <input type="date" value={batchForm.expiryDate} onChange={(e) => setBatchForm({ ...batchForm, expiryDate: e.target.value })} />
-              </label>
-              <label>Cost price (optional)
-                <input min="0" step="0.01" type="number" placeholder="Keep current" value={batchForm.purchasePrice} onChange={(e) => setBatchForm({ ...batchForm, purchasePrice: e.target.value })} />
-              </label>
-            </div>
-            <label>Note
-              <input placeholder="Supplier / invoice ref" value={batchForm.note} onChange={(e) => setBatchForm({ ...batchForm, note: e.target.value })} />
-            </label>
-            <button type="submit" className="green" disabled={busy || !products.length}>
-              {busy ? 'Receiving…' : 'Receive batch'}
-            </button>
-          </form>
-        </aside>
       </div>
 
-      <div className={styles.grid}>
-        <section className={styles.card}>
-          <p className="eyebrow">PRODUCT EXPIRY</p>
-          <h3 style={{ margin: '6px 0 12px' }}>Earliest expiry is sold first</h3>
-          {batches.length ? batches.map((b) => {
-            const expired = Boolean(b.expiry_date && b.expiry_date <= todayStr);
-            const expiring = Boolean(b.expiry_date && b.expiry_date > todayStr && b.expiry_date <= inThirtyDays);
-            return (
-              <div className={styles.row} key={b.id} style={{ gridTemplateColumns: '1.5fr 1fr 1fr 1fr' }}>
-                <span><b>{b.product_name}</b><small>Stock reference: {b.batch_number}</small></span>
-                <span>Rem: <b>{b.remaining_quantity}</b> / {b.quantity}</span>
-                <span>{b.expiry_date ? <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Expiry'} · {b.expiry_date}</small> : <small className={styles.noExpiry}>No expiry</small>}</span>
-                <span>Rs. {b.purchase_price.toLocaleString()}</span>
-              </div>
-            );
-          }) : <p className={styles.empty}>No expiry dates recorded yet. Add stock with an expiry date to receive alerts.</p>}
-        </section>
-
+      <div>
         <section className={styles.card}>
           <p className="eyebrow">STOCK AUDIT LOG</p>
           <h3 style={{ margin: '6px 0 12px' }}>Recent stock movements</h3>

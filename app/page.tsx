@@ -228,6 +228,7 @@ export default function Home() {
         lineTotal: i.line_total,
       })),
       customerName: customer?.name ?? null,
+      customerPhone: customer?.phone ?? null,
     });
   }
 
@@ -293,7 +294,7 @@ export default function Home() {
             )}
             <button className="icon" type="button" onClick={() => setTab('Dashboard')} title="Alerts">
               <Bell size={20} />
-              {(dashboard.lowStock.length > 0 || dashboard.expiringBatches.length > 0) && <i />}
+              {dashboard.lowStock.length > 0 && <i />}
             </button>
             <button className="icon" type="button" onClick={() => setTab('Settings')} title="Settings">
               <Settings size={20} />

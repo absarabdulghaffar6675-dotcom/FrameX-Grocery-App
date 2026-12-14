@@ -28,9 +28,6 @@ export function DashboardPanel({
     return `${days[(date.getDay() + 6) % 7]} ${date.getDate()}`;
   });
 
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const expiredCount = data.expiringBatches.filter((b) => b.expiry_date && b.expiry_date <= todayIso).length;
-
   return (
     <>
       <div className="stats">
@@ -55,21 +52,13 @@ export function DashboardPanel({
         </section>
         <section className="alerts">
           <div className="card-title">
-            <div><b>Needs attention</b><small>Inventory & expiry alerts</small></div>
+            <div><b>Needs attention</b><small>Inventory alerts</small></div>
             <button type="button" onClick={onOpenProducts}>View all</button>
           </div>
           <Alert
             color={data.lowStock.length ? 'orange' : 'blue'}
             text={`${data.lowStock.length} products low in stock`}
             sub={data.lowStock[0] ? `${data.lowStock[0].name} needs restocking` : 'All products are above minimum stock'}
-            onClick={onOpenInventory}
-          />
-          <Alert
-            color={expiredCount ? 'red' : data.expiringBatches.length ? 'orange' : 'blue'}
-            text={`${data.expiringBatches.length} batches expiring within 30 days`}
-            sub={data.expiringBatches[0]
-              ? `${data.expiringBatches[0].product_name} (${data.expiringBatches[0].expiry_date})`
-              : 'No expiring batches recorded'}
             onClick={onOpenInventory}
           />
         </section>

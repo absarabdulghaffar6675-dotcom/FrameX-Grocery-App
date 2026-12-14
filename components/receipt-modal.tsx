@@ -43,11 +43,11 @@ export function ReceiptModal({
           <div className="receipt-rule" />
           <div className="receipt-meta">
             <span>BILL NO: #{payload.sale.receipt_number}</span>
-            <span>STAFF: OWNER</span>
+            <span>STAFF: CASHIER</span>
             <span>DATE & TIME: {new Date(payload.sale.created_at).toLocaleString()}</span>
             <span>METHOD: {payload.sale.payment_method}</span>
           </div>
-          <p className="receipt-customer">Customer: {payload.customerName || 'Walk-in customer'}</p>
+          <p className="receipt-customer">Customer: {payload.customerName || 'Walk-in customer'}{payload.customerPhone ? ` · ${payload.customerPhone}` : ''}</p>
           <div className="receipt-rule" />
           <div className="receipt-columns receipt-column-head"><span>Item</span><span>Qty</span><span>Price</span><span>Total</span></div>
           <div className="receipt-rule" />

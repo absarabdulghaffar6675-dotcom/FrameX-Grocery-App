@@ -12,6 +12,7 @@ export type Product = {
   category_id: string | null;
   category_name: string | null;
   image_url: string | null;
+  expiry_date?: string | null;
 };
 
 export type ProductBatch = {
