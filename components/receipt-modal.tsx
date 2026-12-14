@@ -49,7 +49,7 @@ export function ReceiptModal({
           </div>
           <p className="receipt-customer">CUSTOMER: {payload.customerName || 'WALK-IN CUSTOMER'}</p>
           <div className="receipt-rule" />
-          <div className="receipt-columns receipt-column-head"><span>ITEM</span><span>QTY</span><span>RATE</span><span>TOTAL</span></div>
+          <div className="receipt-columns receipt-column-head"><span>Item</span><span>Qty</span><span>Price</span><span>Total</span></div>
           <div className="receipt-rule" />
           <div className="receipt-items">
             {payload.items.map((item, idx) => (
@@ -63,15 +63,15 @@ export function ReceiptModal({
           </div>
           <div className="receipt-rule" />
           <div className="receipt-totals">
-            <div><span>TOTAL ITEMS</span><span>{payload.items.reduce((sum, item) => sum + item.qty, 0)}</span></div>
-            <div><span>SUBTOTAL</span><span>{money(payload.sale.subtotal, payload.shop.currency)}</span></div>
+            <div><span>Total items:</span><span>{payload.items.reduce((sum, item) => sum + item.qty, 0)}</span></div>
+            <div><span>Subtotal:</span><span>{money(payload.sale.subtotal, payload.shop.currency)}</span></div>
             {payload.sale.discount > 0 && (
-              <div><span>DISCOUNT</span><span>-{money(payload.sale.discount, payload.shop.currency)}</span></div>
+              <div><span>Discount:</span><span>- {money(payload.sale.discount, payload.shop.currency)}</span></div>
             )}
             {payload.sale.tax > 0 && (
-              <div><span>GST / TAX</span><span>{money(payload.sale.tax, payload.shop.currency)}</span></div>
+              <div><span>Tax:</span><span>{money(payload.sale.tax, payload.shop.currency)}</span></div>
             )}
-            <div className="receipt-grand"><b>Total</b><b>{money(payload.sale.total, payload.shop.currency)}</b></div>
+            <div className="receipt-grand"><b>Total:</b><b>{money(payload.sale.total, payload.shop.currency)}</b></div>
             <div><span>PAYMENT</span><span>{payload.sale.payment_method}</span></div>
             {payload.sale.credit_amount > 0 && (
               <div><span>Credit (Khata)</span><span>{money(payload.sale.credit_amount, payload.shop.currency)}</span></div>
