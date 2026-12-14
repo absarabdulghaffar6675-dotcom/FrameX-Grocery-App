@@ -77,20 +77,15 @@ export function DashboardPanel({
           )) : <p className="empty-copy">No sales in the last 7 days yet.</p>}
         </section>
         <section className="table-card">
-          <div className="card-title"><div><b>Recent bills</b><small>Click any bill to print receipt</small></div></div>
-          {data.recentBills.length ? data.recentBills.map((bill) => (
-            <button
-              type="button"
-              className="bill bill-btn"
-              key={bill.id}
-              onClick={() => onOpenBill?.(bill)}
-            >
+          <div className="card-title"><div><b>Today&apos;s receipts</b><small>Swipe to view every bill · tap to open</small></div></div>
+          {data.recentBills.length ? <div className="bill-slider">{data.recentBills.map((bill) => (
+            <button type="button" className="bill bill-btn" key={bill.id} onClick={() => onOpenBill?.(bill)}>
               <span className="receipt">▤</span>
-              <span><b>#{bill.receipt_number}</b><small>{new Date(bill.created_at).toLocaleString()}</small></span>
+              <span><b>#{bill.receipt_number}</b><small>{new Date(bill.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small></span>
               <em>{bill.payment_method}</em>
               <b>{money(bill.total, currency)}</b>
             </button>
-          )) : <p className="empty-copy">Completed bills will show here.</p>}
+          ))}</div> : <p className="empty-copy">Today&apos;s completed bills will show here.</p>}
         </section>
       </div>
     </>

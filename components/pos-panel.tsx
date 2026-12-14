@@ -50,6 +50,7 @@ export function PosPanel({
   const [showQuickCustomer, setShowQuickCustomer] = useState(false);
   const [newCustomer, setNewCustomer] = useState({ name: '', phone: '' });
   const [walkIn, setWalkIn] = useState({ name: '', phone: '' });
+  const [amountInputs, setAmountInputs] = useState<Record<string, string>>({});
   const [quickAdd, setQuickAdd] = useState<{ barcode: string; name: string; price: string; stock: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -189,6 +190,17 @@ export function PosPanel({
     const next = Number(raw);
     if (!Number.isFinite(next) || next < 0) return;
     setCart((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: Math.min(line.stock, next) } : line));
+  }
+
+  function setAmountQuantity(index: number, raw: string) {
+    setAmountInputs((current) => ({ ...current, [String(index)]: raw }));
+    const amount = Number(raw);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    setCart((current) => current.map((line, lineIndex) => {
+      if (lineIndex !== index || !['kg', 'gram', 'liter', 'milliliter'].includes(line.unit)) return line;
+      const quantity = Math.min(line.stock, Number((amount / line.price).toFixed(3)));
+      return { ...line, qty: quantity };
+    }));
   }
 
   function validateQuantity(index: number) {
@@ -540,6 +552,7 @@ export function PosPanel({
                   <button type="button" onClick={() => changeQty(index, 1)}><Plus size={13} /></button>
                 </div>
                 {['kg','gram','liter','milliliter'].includes(line.unit) && <select className="cart-unit" aria-label={`${line.name} unit`} value={line.unit} onChange={(e) => switchUnit(index, e.target.value)}>{(line.unit === 'kg' || line.unit === 'gram') ? <><option value="kg">kg</option><option value="gram">g</option></> : <><option value="liter">L</option><option value="milliliter">ml</option></>}</select>}
+                {['kg','gram','liter','milliliter'].includes(line.unit) && <label className="amount-entry" title="Set quantity by rupees"><span>Rs</span><input aria-label={`${line.name} amount in rupees`} inputMode="decimal" placeholder="Amount" value={amountInputs[String(index)] ?? ''} onChange={(e) => setAmountQuantity(index, e.target.value)} /></label>}
               </div>
               <b>{money(line.price * line.qty, currency)}</b>
               <button type="button" onClick={() => setCart((current) => current.filter((_, lineIndex) => lineIndex !== index))}><X size={16} /></button>

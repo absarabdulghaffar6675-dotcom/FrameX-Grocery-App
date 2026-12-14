@@ -383,7 +383,8 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
     weekBars,
     lowStock: products.filter((product) => product.stock_quantity <= product.minimum_stock),
     expiringBatches,
-    recentBills: sales.slice(0, 5),
+    // Dashboard is a live today view. Older receipts remain available in Reports.
+    recentBills: todays,
     topProducts,
   };
 }

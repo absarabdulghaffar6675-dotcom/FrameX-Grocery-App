@@ -31,90 +31,19 @@ export function ReceiptModal({
     }
   }
 
-  async function shareOnWhatsApp() {
-    setBusy(true);
-    setBtStatus('');
-    try {
-      const canvas = document.createElement('canvas');
-      const width = 720;
-      const rowHeight = 34;
-      let logo: HTMLImageElement | null = null;
-      if (logoUrl) {
-        logo = await new Promise<HTMLImageElement | null>((resolve) => {
-          const image = new Image();
-          image.crossOrigin = 'anonymous';
-          image.onload = () => resolve(image);
-          image.onerror = () => resolve(null);
-          image.src = logoUrl;
-        });
-      }
-      const headerOffset = logo ? 58 : 0;
-      const height = 390 + headerOffset + payload.items.length * rowHeight;
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Could not create receipt image.');
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = '#101820';
-      if (logo) ctx.drawImage(logo, width / 2 - 23, 12, 46, 46);
-      ctx.textAlign = 'center';
-      ctx.font = '700 26px Arial';
-      ctx.fillText(payload.shop.shopName, width / 2, 45 + headerOffset);
-      ctx.font = '16px Arial';
-      if (payload.shop.shopAddress) ctx.fillText(payload.shop.shopAddress, width / 2, 70 + headerOffset);
-      if (payload.shop.shopPhone) ctx.fillText(`Ph: ${payload.shop.shopPhone}`, width / 2, 94 + headerOffset);
-      let y = 120 + headerOffset;
-      ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(28, y); ctx.lineTo(width - 28, y); ctx.stroke(); ctx.setLineDash([]);
-      y += 26;
-      ctx.textAlign = 'left'; ctx.font = '700 14px Arial';
-      ctx.fillText(`BILL NO: #${payload.sale.receipt_number}`, 32, y);
-      ctx.textAlign = 'right'; ctx.fillText('STAFF: CASHIER', width - 32, y);
-      y += 22;
-      ctx.textAlign = 'left'; ctx.font = '14px Arial'; ctx.fillText(`DATE: ${new Date(payload.sale.created_at).toLocaleString()}`, 32, y);
-      ctx.textAlign = 'right'; ctx.fillText(`METHOD: ${payload.sale.payment_method}`, width - 32, y);
-      y += 22;
-      ctx.textAlign = 'left'; ctx.fillText(`Customer: ${payload.customerName || 'Walk-in customer'}`, 32, y);
-      ctx.textAlign = 'right'; ctx.fillText(payload.customerPhone || '', width - 32, y);
-      y += 24;
-      ctx.fillStyle = '#e6ebef'; ctx.fillRect(28, y, width - 56, 25); ctx.fillStyle = '#101820';
-      ctx.font = '700 14px Arial'; ctx.textAlign = 'left'; ctx.fillText('Item', 34, y + 17);
-      ctx.textAlign = 'right'; ctx.fillText('Qty', 455, y + 17); ctx.fillText('Rate', 570, y + 17); ctx.fillText('Total', width - 34, y + 17);
-      y += 49;
-      ctx.font = '15px Arial';
-      for (const item of payload.items) {
-        ctx.textAlign = 'left'; ctx.fillText(item.name.slice(0, 35), 34, y);
-        ctx.textAlign = 'right'; ctx.fillText(`${item.qty} ${item.unit || ''}`, 455, y);
-        ctx.fillText(`${item.unitPrice}${item.rateUnit ? `/${item.rateUnit}` : ''}`, 570, y);
-        ctx.font = '700 15px Arial'; ctx.fillText(String(item.lineTotal), width - 34, y); ctx.font = '15px Arial';
-        y += rowHeight;
-      }
-      y += 4; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.moveTo(28, y); ctx.lineTo(width - 28, y); ctx.stroke(); ctx.setLineDash([]);
-      y += 26;
-      ctx.textAlign = 'left'; ctx.font = '14px Arial'; ctx.fillText(`Items: ${payload.items.length}`, 34, y); y += 22;
-      ctx.fillText('Subtotal:', 34, y); ctx.textAlign = 'right'; ctx.fillText(money(payload.sale.subtotal, payload.shop.currency), width - 34, y); y += 22;
-      if (payload.sale.discount > 0) { ctx.textAlign = 'left'; ctx.fillText('Discount:', 34, y); ctx.textAlign = 'right'; ctx.fillText(`- ${money(payload.sale.discount, payload.shop.currency)}`, width - 34, y); y += 22; }
-      ctx.fillStyle = '#ddf2d8'; ctx.fillRect(28, y - 17, width - 56, 30); ctx.fillStyle = '#101820'; ctx.font = '700 20px Arial'; ctx.textAlign = 'left'; ctx.fillText('Total:', 34, y + 5); ctx.textAlign = 'right'; ctx.fillText(money(payload.sale.total, payload.shop.currency), width - 34, y + 5);
-      y += 48; ctx.font = '14px Arial'; ctx.textAlign = 'center'; ctx.fillText(payload.shop.receiptFooter || 'Thank you for shopping with us!', width / 2, y);
-
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-      if (!blob) throw new Error('Could not prepare the receipt image.');
-      const file = new File([blob], `receipt-${payload.sale.receipt_number}.png`, { type: 'image/png' });
-      if (navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
-        await navigator.share({ files: [file], title: `Receipt #${payload.sale.receipt_number}`, text: `${payload.shop.shopName} receipt` });
-        setBtStatus('Choose WhatsApp from the share sheet to send the full receipt image.');
-      } else {
-        const url = URL.createObjectURL(file);
-        const link = document.createElement('a'); link.href = url; link.download = file.name; link.click(); URL.revokeObjectURL(url);
-        setBtStatus('Receipt image downloaded. Attach it in WhatsApp to send it.');
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      setBtStatus(err instanceof Error ? err.message : 'Could not share the receipt image.');
-    } finally {
-      setBusy(false);
-    }
+  function shareOnWhatsApp() {
+    const suppliedPhone = (payload.customerPhone || '').replace(/\D/g, '');
+    if (!suppliedPhone) { setBtStatus('Enter the customer phone number in POS before completing the sale.'); return; }
+    const phone = suppliedPhone.startsWith('0') ? `92${suppliedPhone.slice(1)}` : suppliedPhone;
+    const itemLines = payload.items.map((item) => `${item.name}\n${item.qty} ${item.unit || ''} × ${item.unitPrice.toLocaleString()}${item.rateUnit ? `/${item.rateUnit}` : ''} = ${item.lineTotal.toLocaleString()}`);
+    const lines = [
+      `*${payload.shop.shopName}*`, payload.shop.shopAddress || '', payload.shop.shopPhone ? `Ph: ${payload.shop.shopPhone}` : '',
+      '────────────────', `*BILL NO:* #${payload.sale.receipt_number}`, `*DATE:* ${new Date(payload.sale.created_at).toLocaleString()}`, 'STAFF: CASHIER', `Customer: ${payload.customerName || 'Walk-in customer'}`,
+      '────────────────', ...itemLines, '────────────────', `Items: ${payload.items.length}`, `Subtotal: ${money(payload.sale.subtotal, payload.shop.currency)}`,
+      payload.sale.discount > 0 ? `Discount: - ${money(payload.sale.discount, payload.shop.currency)}` : '', `*TOTAL: ${money(payload.sale.total, payload.shop.currency)}*`, `Payment: ${payload.sale.payment_method}`, '', payload.shop.receiptFooter || 'Thank you for shopping with us!',
+    ].filter(Boolean).join('\n');
+    window.open(`https://wa.me/${phone}?text=${encodeURIComponent(lines)}`, '_blank', 'noopener,noreferrer');
+    setBtStatus(`WhatsApp opened for ${payload.customerPhone}. Review and press Send.`);
   }
 
   return (
@@ -189,7 +118,7 @@ export function ReceiptModal({
             <Bluetooth size={16} /> {busy ? 'Printing…' : 'Bluetooth'}
           </button>
           <button type="button" className="bt-btn" onClick={shareOnWhatsApp} title="Send receipt on WhatsApp">
-            <MessageCircle size={16} /> {busy ? 'Preparing…' : 'WhatsApp image'}
+            <MessageCircle size={16} /> WhatsApp receipt
           </button>
         </div>
       </div>
