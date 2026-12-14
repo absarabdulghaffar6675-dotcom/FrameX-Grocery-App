@@ -156,7 +156,26 @@ export function PosPanel({
   function changeQty(index: number, delta: number) {
     setCart((current) => current.map((line, lineIndex) => {
       if (lineIndex !== index) return line;
-      return { ...line, qty: Math.min(line.stock, Math.max(1, line.qty + delta)) };
+      const step = ['kg', 'liter'].includes(line.unit) ? 0.1 : line.unit === 'gram' || line.unit === 'milliliter' ? 100 : 1;
+      return { ...line, qty: Math.min(line.stock, Math.max(step, Number((line.qty + delta * step).toFixed(3)))) };
+    }));
+  }
+
+  function setQuantity(index: number, raw: string) {
+    const next = Number(raw);
+    if (!Number.isFinite(next) || next <= 0) return;
+    setCart((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: Math.min(line.stock, next) } : line));
+  }
+
+  function switchUnit(index: number, nextUnit: string) {
+    setCart((current) => current.map((line, lineIndex) => {
+      if (lineIndex !== index || line.unit === nextUnit) return line;
+      const pair = `${line.unit}:${nextUnit}`;
+      if (pair === 'kg:gram') return { ...line, unit: 'gram', qty: line.qty * 1000, price: line.price / 1000, purchase: line.purchase / 1000, stock: line.stock * 1000 };
+      if (pair === 'gram:kg') return { ...line, unit: 'kg', qty: line.qty / 1000, price: line.price * 1000, purchase: line.purchase * 1000, stock: line.stock / 1000 };
+      if (pair === 'liter:milliliter') return { ...line, unit: 'milliliter', qty: line.qty * 1000, price: line.price / 1000, purchase: line.purchase / 1000, stock: line.stock * 1000 };
+      if (pair === 'milliliter:liter') return { ...line, unit: 'liter', qty: line.qty / 1000, price: line.price * 1000, purchase: line.purchase * 1000, stock: line.stock / 1000 };
+      return line;
     }));
   }
 
@@ -296,6 +315,7 @@ export function PosPanel({
     const itemsSnapshot = cart.map((line) => ({
       name: line.name,
       qty: line.qty,
+      unit: line.unit,
       unitPrice: line.price,
       lineTotal: Math.round(line.price * line.qty * 100) / 100,
     }));
@@ -470,9 +490,10 @@ export function PosPanel({
               <div className="line-name"><b>{line.name}</b><small>{money(line.price, currency)}</small></div>
               <div className="quantity">
                 <button type="button" onClick={() => changeQty(index, -1)}><Minus size={13} /></button>
-                <b>{line.qty}</b>
+                <input aria-label={`${line.name} quantity`} type="number" min="0.001" step={['kg','gram','liter','milliliter'].includes(line.unit) ? '0.001' : '1'} value={line.qty} onChange={(e) => setQuantity(index, e.target.value)} />
                 <button type="button" onClick={() => changeQty(index, 1)}><Plus size={13} /></button>
               </div>
+              {['kg','gram','liter','milliliter'].includes(line.unit) && <select className="cart-unit" aria-label={`${line.name} unit`} value={line.unit} onChange={(e) => switchUnit(index, e.target.value)}>{(line.unit === 'kg' || line.unit === 'gram') ? <><option value="kg">kg</option><option value="gram">g</option></> : <><option value="liter">L</option><option value="milliliter">ml</option></>}</select>}
               <b>{money(line.price * line.qty, currency)}</b>
               <button type="button" onClick={() => setCart((current) => current.filter((_, lineIndex) => lineIndex !== index))}><X size={16} /></button>
             </div>

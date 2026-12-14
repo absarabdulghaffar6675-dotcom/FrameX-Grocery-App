@@ -223,6 +223,7 @@ export default function Home() {
       items: items.map((i) => ({
         name: i.product_name,
         qty: i.quantity,
+          unit: products.find((product) => product.id === i.product_id)?.unit,
         unitPrice: i.unit_price,
         lineTotal: i.line_total,
       })),

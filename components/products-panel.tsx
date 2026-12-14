@@ -45,6 +45,7 @@ export function ProductsPanel({
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
   const [labelProduct, setLabelProduct] = useState<Product | null>(null);
   const [restockId, setRestockId] = useState<string | null>(null);
   const [restockQty, setRestockQty] = useState('1');
@@ -72,6 +73,7 @@ export function ProductsPanel({
   const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
 
   function startEdit(product: Product) {
+    setShowEditor(true);
     setEditingId(product.id);
     setImageFile(null);
     setForm({
@@ -92,6 +94,7 @@ export function ProductsPanel({
     setEditingId(null);
     setImageFile(null);
     setForm(blank);
+    setShowEditor(false);
   }
 
   function fillGeneratedBarcode() {
@@ -215,6 +218,7 @@ export function ProductsPanel({
         {message && <p className={styles.message}>{message}</p>}
         <div className={styles.toolbar}>
           <input className={styles.search} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, barcode or category" />
+          <button type="button" className="green" onClick={() => { setEditingId(null); setImageFile(null); setForm(blank); setShowEditor(true); }}>+ Add product</button>
         </div>
         <div className={styles.tableHeader}>
           <b>Product</b><b>Category</b><b>Price</b><b>Stock & expiry</b><b />
@@ -252,7 +256,7 @@ export function ProductsPanel({
           </div>
         )}
       </section>
-      <aside className={styles.card}>
+      {showEditor && <aside className={styles.card}>
         <p className="eyebrow">{editingId ? 'EDIT PRODUCT' : 'ADD PRODUCT'}</p>
         <h2>{editingId ? 'Update catalogue item' : 'Add to inventory'}</h2>
         <form className={styles.form} onSubmit={saveProduct}>
@@ -322,7 +326,7 @@ export function ProductsPanel({
             ))}
           </div>
         </div>
-      </aside>
+      </aside>}
 
       {scanOpen && (
         <BarcodeScannerModal

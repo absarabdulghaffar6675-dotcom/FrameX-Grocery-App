@@ -55,7 +55,7 @@ export function ReceiptModal({
             {payload.items.map((item, idx) => (
               <div key={idx} className="receipt-columns receipt-item">
                 <span>{item.name}</span>
-                <span>{item.qty}</span>
+                <span>{item.qty} {item.unit || ''}</span>
                 <span>{item.unitPrice.toLocaleString()}</span>
                 <b>{item.lineTotal.toLocaleString()}</b>
               </div>
