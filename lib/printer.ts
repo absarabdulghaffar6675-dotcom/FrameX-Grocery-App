@@ -4,7 +4,7 @@ import type { Sale, ShopContext } from './types';
 export type ReceiptPayload = {
   shop: Pick<ShopContext, 'shopName' | 'shopAddress' | 'shopPhone' | 'currency' | 'receiptFooter'>;
   sale: Pick<Sale, 'receipt_number' | 'created_at' | 'subtotal' | 'discount' | 'tax' | 'total' | 'payment_method' | 'credit_amount' | 'paid_amount'>;
-  items: { name: string; qty: number; unit?: string; unitPrice: number; lineTotal: number }[];
+  items: { name: string; qty: number; unit?: string; rateUnit?: string; unitPrice: number; lineTotal: number }[];
   customerName?: string | null;
   customerPhone?: string | null;
 };
@@ -48,7 +48,7 @@ export function buildEscPosReceiptBytes(payload: ReceiptPayload): Uint8Array {
 
   for (const item of payload.items) {
     lines.push(item.name.slice(0, 32));
-    lines.push(padLine(`  ${item.qty} ${item.unit || ''} x ${item.unitPrice.toFixed(2)}`, item.lineTotal.toFixed(0)));
+    lines.push(padLine(`  ${item.qty} ${item.unit || ''} x ${item.unitPrice.toFixed(2)}${item.rateUnit ? `/${item.rateUnit}` : ''}`, item.lineTotal.toFixed(0)));
   }
 
   lines.push(divider);

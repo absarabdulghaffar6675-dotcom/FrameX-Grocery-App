@@ -82,6 +82,14 @@ export function PosPanel({
     return line.qty;
   }
 
+  function receiptRate(line: CartLine) {
+    if (line.unit === 'gram') return { price: line.price * 1000, unit: 'kg' };
+    if (line.unit === 'milliliter') return { price: line.price * 1000, unit: 'L' };
+    if (line.unit === 'kg') return { price: line.price, unit: 'kg' };
+    if (line.unit === 'liter') return { price: line.price, unit: 'L' };
+    return { price: line.price, unit: undefined };
+  }
+
   useEffect(() => {
     if (method === 'Credit' && !customerId && customers.length === 1) {
       setCustomerId(customers[0].id);
@@ -340,13 +348,17 @@ export function PosPanel({
       resolvedCustomerName = createdCustomer.name;
       resolvedCustomerPhone = createdCustomer.phone;
     }
-    const itemsSnapshot = cart.map((line) => ({
-      name: line.name,
-      qty: line.qty,
-      unit: line.unit,
-      unitPrice: line.price,
-      lineTotal: Math.round(line.price * line.qty * 100) / 100,
-    }));
+    const itemsSnapshot = cart.map((line) => {
+      const rate = receiptRate(line);
+      return {
+        name: line.name,
+        qty: line.qty,
+        unit: line.unit === 'gram' ? 'g' : line.unit === 'milliliter' ? 'ml' : line.unit,
+        rateUnit: rate.unit,
+        unitPrice: rate.price,
+        lineTotal: Math.round(line.price * line.qty * 100) / 100,
+      };
+    });
 
     if (!online || !supabase) {
       const localId = crypto.randomUUID();

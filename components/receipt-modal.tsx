@@ -56,7 +56,7 @@ export function ReceiptModal({
               <div key={idx} className="receipt-columns receipt-item">
                 <span>{item.name}</span>
                 <span className="receipt-qty-unit">{item.qty} {item.unit || ''}</span>
-                <span>{item.unitPrice.toLocaleString()}</span>
+                <span>{item.unitPrice.toLocaleString()}{item.rateUnit ? `/${item.rateUnit}` : ''}</span>
                 <b>{item.lineTotal.toLocaleString()}</b>
               </div>
             ))}
