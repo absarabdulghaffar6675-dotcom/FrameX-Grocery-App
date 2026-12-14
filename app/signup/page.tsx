@@ -46,11 +46,18 @@ export default function SignupPage() {
 
   async function signUpWithGoogle() {
     if (!supabase) return setMessage('Supabase is not configured.');
+    if (!form.name.trim() || !form.phone.trim() || !form.shop.trim() || !form.address.trim()) {
+      setMessage('Enter your name, phone, shop name, and address before continuing with Google.');
+      return;
+    }
     setBusy(true);
     setMessage('');
+    sessionStorage.setItem('framex_google_signup', JSON.stringify({
+      full_name: form.name.trim(), phone: form.phone.trim(), shop_name: form.shop.trim(), address: form.address.trim(),
+    }));
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/` },
+      options: { redirectTo: `${window.location.origin}/auth/callback?next=/` },
     });
     if (error) {
       setBusy(false);
