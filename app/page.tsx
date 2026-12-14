@@ -267,7 +267,7 @@ export default function Home() {
       </aside>
 
       <section className="content">
-        <header>
+        {tab !== 'POS Billing' && <header>
           <div>
             <p className="eyebrow">{dateLabel}</p>
             <h1>{tab === 'Dashboard' ? `${greeting}, ${shop?.ownerName?.split(' ')[0] || 'there'}!` : tab}</h1>
@@ -301,7 +301,7 @@ export default function Home() {
               <span /> {online ? 'Online' : 'Offline'}
             </button>
           </div>
-        </header>
+        </header>}
 
         {message && <p className="pos-message">{message}</p>}
 
@@ -312,16 +312,6 @@ export default function Home() {
               <h1>Today&apos;s overview</h1>
             </div>
             <button className="green" type="button" onClick={() => setTab('POS Billing')}><PackagePlus size={19} /> New bill</button>
-          </div>
-        )}
-
-        {tab === 'POS Billing' && (
-          <div className="screen-title">
-            <div>
-              <p className="eyebrow">POINT OF SALE</p>
-              <h1>New bill</h1>
-            </div>
-            <button className="green" type="button" onClick={() => { location.href = '/products'; }}>Add / manage products</button>
           </div>
         )}
 

@@ -1,5 +1,5 @@
 'use client';
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CreditCard, Minus, PauseCircle, PlayCircle, Plus, Search, Trash2, UserRound, X } from 'lucide-react';
 import { InlineBarcodeScanner, type InlineScanOutcome } from './inline-barcode-scanner';
 import { money, productTone } from '../lib/format';
@@ -52,6 +52,8 @@ export function PosPanel({
   const [quickAdd, setQuickAdd] = useState<{ barcode: string; name: string; price: string; stock: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const gunBuffer = useRef('');
+  const gunLastKeyAt = useRef(0);
 
   const currency = shop?.currency ?? 'PKR';
 
@@ -112,6 +114,29 @@ export function PosPanel({
     add(match);
     return { ok: true, label: `Added ${match.name} (${money(match.sale_price, currency)})` };
   }, [products, add, currency]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || localStorage.getItem('framex_gun_scanner') !== 'enabled') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.matches('input, textarea, select')) return;
+      const now = Date.now();
+      if (now - gunLastKeyAt.current > 180) gunBuffer.current = '';
+      gunLastKeyAt.current = now;
+      if (event.key === 'Enter') {
+        if (gunBuffer.current.length >= 4) {
+          event.preventDefault();
+          const result = handleCameraScan(gunBuffer.current);
+          setMessage(result.label);
+        }
+        gunBuffer.current = '';
+        return;
+      }
+      if (event.key.length === 1) gunBuffer.current += event.key;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleCameraScan]);
 
   function lookup(event: FormEvent) {
     event.preventDefault();

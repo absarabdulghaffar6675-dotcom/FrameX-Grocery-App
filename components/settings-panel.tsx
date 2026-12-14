@@ -25,6 +25,7 @@ export function SettingsPanel({
   });
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [printerName, setPrinterName] = useState(getConnectedPrinterName());
+  const [gunScanner, setGunScanner] = useState(() => typeof window !== 'undefined' && localStorage.getItem('framex_gun_scanner') === 'enabled');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -91,6 +92,12 @@ export function SettingsPanel({
     }
   }
 
+  function toggleGunScanner(enabled: boolean) {
+    setGunScanner(enabled);
+    localStorage.setItem('framex_gun_scanner', enabled ? 'enabled' : 'disabled');
+    setMessage(enabled ? 'Gun barcode scanner mode enabled. Connect a USB/Bluetooth keyboard-wedge scanner; scan codes into the POS search field.' : 'Gun barcode scanner mode disabled.');
+  }
+
   return (
     <div className="panel-split">
       <section className="table-card">
@@ -150,6 +157,13 @@ export function SettingsPanel({
           </button>
           {printerName && <button type="button" className="green" style={{ marginTop: 10 }} onClick={testPrinter}><Bluetooth size={16} /> Test print</button>}
           {!isWebBluetoothSupported() && <p className="pos-message" style={{ marginTop: 10 }}>Bluetooth pairing needs Chrome or Edge over HTTPS. It is not available in this browser.</p>}
+        </div>
+        <hr style={{ border: 0, borderTop: '1px solid #edf1f4', width: '100%' }} />
+        <div>
+          <p className="eyebrow">BARCODE HARDWARE</p>
+          <h2 style={{ margin: '6px 0 8px', fontSize: 18 }}>Gun barcode scanner</h2>
+          <p className="empty-copy" style={{ padding: 0 }}>USB and Bluetooth gun scanners work as a keyboard. Pair/connect the scanner to the phone, tablet, or computer, then scan directly into POS search.</p>
+          <label className="check-label"><input type="checkbox" checked={gunScanner} onChange={(e) => toggleGunScanner(e.target.checked)} /><span>Enable gun scanner mode</span></label>
         </div>
         <hr style={{ border: 0, borderTop: '1px solid #edf1f4', width: '100%' }} />
         <div>

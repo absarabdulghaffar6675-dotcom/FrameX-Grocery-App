@@ -40,24 +40,31 @@ export function ReceiptModal({
           <h3>{payload.shop.shopName}</h3>
           {payload.shop.shopAddress && <p>{payload.shop.shopAddress}</p>}
           {payload.shop.shopPhone && <p>Tel: {payload.shop.shopPhone}</p>}
-          <hr />
+          <div className="receipt-rule" />
           <div className="receipt-meta">
-            <span>Receipt #{payload.sale.receipt_number}</span>
-            <span>{new Date(payload.sale.created_at).toLocaleString()}</span>
+            <span>BILL NO: #{payload.sale.receipt_number}</span>
+            <span>STAFF: OWNER</span>
+            <span>DATE & TIME: {new Date(payload.sale.created_at).toLocaleString()}</span>
+            <span>METHOD: {payload.sale.payment_method}</span>
           </div>
           {payload.customerName && <p className="receipt-customer">Customer: {payload.customerName}</p>}
-          <hr />
+          <div className="receipt-rule" />
+          <div className="receipt-columns receipt-column-head"><span>ITEM</span><span>QTY</span><span>RATE</span><span>TOTAL</span></div>
+          <div className="receipt-rule" />
           <div className="receipt-items">
             {payload.items.map((item, idx) => (
-              <div key={idx} className="receipt-item">
-                <span>{item.name} <small>({item.qty} × {money(item.unitPrice, payload.shop.currency)})</small></span>
-                <b>{money(item.lineTotal, payload.shop.currency)}</b>
+              <div key={idx} className="receipt-columns receipt-item">
+                <span>{item.name}</span>
+                <span>{item.qty}</span>
+                <span>{item.unitPrice.toLocaleString()}</span>
+                <b>{item.lineTotal.toLocaleString()}</b>
               </div>
             ))}
           </div>
-          <hr />
+          <div className="receipt-rule" />
           <div className="receipt-totals">
-            <div><span>Subtotal</span><span>{money(payload.sale.subtotal, payload.shop.currency)}</span></div>
+            <div><span>TOTAL ITEMS</span><span>{payload.items.reduce((sum, item) => sum + item.qty, 0)}</span></div>
+            <div><span>SUBTOTAL</span><span>{money(payload.sale.subtotal, payload.shop.currency)}</span></div>
             {payload.sale.discount > 0 && (
               <div><span>Discount</span><span>-{money(payload.sale.discount, payload.shop.currency)}</span></div>
             )}
@@ -70,9 +77,8 @@ export function ReceiptModal({
               <div><span>Credit (Khata)</span><span>{money(payload.sale.credit_amount, payload.shop.currency)}</span></div>
             )}
           </div>
-          <hr />
+          <div className="receipt-rule" />
           <p className="receipt-foot">{payload.shop.receiptFooter}</p>
-          <p className="receipt-foot"><small>Powered by FrameX POS</small></p>
         </div>
 
         {btStatus && <p className="pos-message no-print" style={{ marginTop: 10 }}>{btStatus}</p>}
