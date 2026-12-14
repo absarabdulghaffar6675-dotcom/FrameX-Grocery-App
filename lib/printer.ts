@@ -64,9 +64,10 @@ export function buildEscPosReceiptBytes(payload: ReceiptPayload): Uint8Array {
 }
 
 type BluetoothLikeCharacteristic = {
-  properties: { write?: boolean; writeWithoutResponse?: boolean };
-  writeValue: (value: BufferSource) => Promise<void>;
+  properties: { write?: boolean; writeWithoutResponse?: boolean; writeWithResponse?: boolean };
+  writeValue?: (value: BufferSource) => Promise<void>;
   writeValueWithoutResponse?: (value: BufferSource) => Promise<void>;
+  writeValueWithResponse?: (value: BufferSource) => Promise<void>;
 };
 
 let connectedCharacteristic: BluetoothLikeCharacteristic | null = null;
@@ -114,7 +115,7 @@ export async function connectBluetoothPrinter(): Promise<string> {
 
   for (const service of services) {
     const chars = await service.getCharacteristics();
-    const writable = chars.find((c) => c.properties.writeWithoutResponse || c.properties.write);
+    const writable = chars.find((c) => c.properties.writeWithoutResponse || c.properties.writeWithResponse || c.properties.write);
     if (writable) {
       connectedCharacteristic = writable;
       connectedPrinterName = device.name || 'Thermal Printer';
@@ -136,8 +137,12 @@ export async function printViaBluetooth(payload: ReceiptPayload) {
     const chunk = bytes.slice(offset, offset + 128);
     if (connectedCharacteristic.properties.writeWithoutResponse && connectedCharacteristic.writeValueWithoutResponse) {
       await connectedCharacteristic.writeValueWithoutResponse(chunk);
-    } else {
+    } else if (connectedCharacteristic.writeValueWithResponse) {
+      await connectedCharacteristic.writeValueWithResponse(chunk);
+    } else if (connectedCharacteristic.writeValue) {
       await connectedCharacteristic.writeValue(chunk);
+    } else {
+      throw new Error('This printer has no supported BLE write method. Use Print / PDF or an ESC/POS BLE printer.');
     }
   }
 }

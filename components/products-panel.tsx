@@ -2,6 +2,7 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
 import { Camera, Sparkles } from 'lucide-react';
 import { BarcodeScannerModal } from './barcode-scanner-modal';
+import { BarcodeLabelModal } from './barcode-label-modal';
 import { generateEan13Barcode } from '../lib/barcode';
 import { supabase } from '../lib/supabase/client';
 import type { Category, Product, ProductBatch, StockMovement } from '../lib/types';
@@ -42,6 +43,7 @@ export function ProductsPanel({
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const [labelProduct, setLabelProduct] = useState<Product | null>(null);
   const [restockId, setRestockId] = useState<string | null>(null);
   const [restockQty, setRestockQty] = useState('1');
 
@@ -221,6 +223,7 @@ export function ProductsPanel({
             <span className={styles.actions}>
               <button type="button" onClick={() => startEdit(product)}>Edit</button>
               <button type="button" onClick={() => { setRestockId(product.id); setRestockQty('1'); }}>Stock</button>
+               <button type="button" onClick={() => setLabelProduct(product)}>Label</button>
               <button type="button" onClick={() => removeProduct(product.id)}>Delete</button>
             </span>
           </div>
@@ -318,6 +321,7 @@ export function ProductsPanel({
           onClose={() => setScanOpen(false)}
         />
       )}
+      {labelProduct && <BarcodeLabelModal product={labelProduct} currency="PKR" onClose={() => setLabelProduct(null)} />}
     </div>
   );
 }

@@ -40,6 +40,7 @@ export function PosPanel({
   online?: boolean;
 }) {
   const [query, setQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState('');
   const [method, setMethod] = useState<(typeof methods)[number]>('Cash');
   const [discountType, setDiscountType] = useState<DiscountType>('flat');
   const [discountInput, setDiscountInput] = useState('');
@@ -54,14 +55,16 @@ export function PosPanel({
 
   const currency = shop?.currency ?? 'PKR';
 
+  const categories = useMemo(() => Array.from(new Set(products.map((product) => product.category_name).filter((name): name is string => Boolean(name)))).sort(), [products]);
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const inStock = products.filter((product) => product.stock_quantity > 0);
-    if (!needle) return inStock;
+    if (!needle && !activeCategory) return [];
+    if (!needle) return inStock.filter((product) => product.category_name === activeCategory);
     return inStock.filter((product) =>
       `${product.name} ${product.barcode ?? ''} ${product.category_name ?? ''}`.toLowerCase().includes(needle),
     );
-  }, [products, query]);
+  }, [products, query, activeCategory]);
 
   const totals = useMemo(() => computeCartTotals(cart, {
     discountType,
@@ -387,9 +390,16 @@ export function PosPanel({
         </form>
         {message && <p className="pos-message">{message}</p>}
 
+        <div className="pos-category-bar">
+          <b>Categories</b>
+          <div>
+            {categories.map((category) => <button key={category} type="button" className={activeCategory === category ? 'active' : ''} onClick={() => { setActiveCategory(category); setQuery(''); }}>{category}</button>)}
+          </div>
+        </div>
+
         <div className="product-list" style={{ marginTop: 16 }}>
           <div className="list-head">
-            <b>All products ({visible.length} in stock)</b>
+            <b>{query ? `Search results (${visible.length})` : activeCategory ? `${activeCategory} (${visible.length})` : 'Select a category'}</b>
             <button type="button" style={{ color: 'var(--green)', fontSize: 12, fontWeight: 700 }} onClick={() => { location.href = '/products'; }}>
               Manage products
             </button>
@@ -405,7 +415,7 @@ export function PosPanel({
               </div>
               <Plus size={19} />
             </button>
-          )) : <p className="empty-copy">No in-stock products match. Add products or scan a barcode above.</p>}
+          )) : <p className="empty-copy">{query ? 'No in-stock products match your search.' : activeCategory ? 'No in-stock items in this category.' : 'Choose a category above, search by name, or scan a barcode.'}</p>}
         </div>
       </section>
 
@@ -446,20 +456,20 @@ export function PosPanel({
         <div className="cart-bottom">
           <div className="customer-row">
             <UserRound size={17} />
-            <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-              <option value="">Walk-in customer</option>
+            <select aria-label="Customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+              <option value="">Walk-in customer (no name)</option>
               {customers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}{c.balance > 0 ? ` (Due: ${money(c.balance, currency)})` : ''}
                 </option>
               ))}
             </select>
-            <button type="button" onClick={() => setShowQuickCustomer((v) => !v)}>+ New</button>
+            <button type="button" onClick={() => setShowQuickCustomer((v) => !v)}>+ Walk-in name</button>
           </div>
 
           {showQuickCustomer && (
             <form className="quick-customer-form" onSubmit={addQuickCustomer}>
-              <input required placeholder="Customer name" value={newCustomer.name} onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })} />
+              <input required placeholder="Walk-in customer name" value={newCustomer.name} onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })} />
               <input placeholder="Phone (optional)" value={newCustomer.phone} onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })} />
               <button type="submit" className="green" disabled={busy}>Save</button>
             </form>
