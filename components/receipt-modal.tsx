@@ -38,8 +38,8 @@ export function ReceiptModal({
         <div className="receipt-sheet" id="framex-printable-receipt">
           {logoUrl && <img src={logoUrl} alt={payload.shop.shopName} className="receipt-logo" />}
           <h3>{payload.shop.shopName}</h3>
-          {payload.shop.shopAddress && <p>{payload.shop.shopAddress}</p>}
-          {payload.shop.shopPhone && <p>Tel: {payload.shop.shopPhone}</p>}
+          {payload.shop.shopAddress && <p className="receipt-shop-detail">{payload.shop.shopAddress}</p>}
+          {payload.shop.shopPhone && <p className="receipt-shop-detail">Ph: {payload.shop.shopPhone}</p>}
           <div className="receipt-rule" />
           <div className="receipt-meta">
             <span>BILL NO: #{payload.sale.receipt_number}</span>
@@ -47,7 +47,7 @@ export function ReceiptModal({
             <span>DATE & TIME: {new Date(payload.sale.created_at).toLocaleString()}</span>
             <span>METHOD: {payload.sale.payment_method}</span>
           </div>
-          {payload.customerName && <p className="receipt-customer">Customer: {payload.customerName}</p>}
+          <p className="receipt-customer">CUSTOMER: {payload.customerName || 'WALK-IN CUSTOMER'}</p>
           <div className="receipt-rule" />
           <div className="receipt-columns receipt-column-head"><span>ITEM</span><span>QTY</span><span>RATE</span><span>TOTAL</span></div>
           <div className="receipt-rule" />
@@ -66,19 +66,20 @@ export function ReceiptModal({
             <div><span>TOTAL ITEMS</span><span>{payload.items.reduce((sum, item) => sum + item.qty, 0)}</span></div>
             <div><span>SUBTOTAL</span><span>{money(payload.sale.subtotal, payload.shop.currency)}</span></div>
             {payload.sale.discount > 0 && (
-              <div><span>Discount</span><span>-{money(payload.sale.discount, payload.shop.currency)}</span></div>
+              <div><span>DISCOUNT</span><span>-{money(payload.sale.discount, payload.shop.currency)}</span></div>
             )}
             {payload.sale.tax > 0 && (
-              <div><span>Tax</span><span>{money(payload.sale.tax, payload.shop.currency)}</span></div>
+              <div><span>GST / TAX</span><span>{money(payload.sale.tax, payload.shop.currency)}</span></div>
             )}
             <div className="receipt-grand"><b>Total</b><b>{money(payload.sale.total, payload.shop.currency)}</b></div>
-            <div><span>Payment</span><span>{payload.sale.payment_method}</span></div>
+            <div><span>PAYMENT</span><span>{payload.sale.payment_method}</span></div>
             {payload.sale.credit_amount > 0 && (
               <div><span>Credit (Khata)</span><span>{money(payload.sale.credit_amount, payload.shop.currency)}</span></div>
             )}
           </div>
           <div className="receipt-rule" />
           <p className="receipt-foot">{payload.shop.receiptFooter}</p>
+          <p className="receipt-powered">Software made by FrameX</p>
         </div>
 
         {btStatus && <p className="pos-message no-print" style={{ marginTop: 10 }}>{btStatus}</p>}
