@@ -351,6 +351,10 @@ export function InventoryPanel({
   const low = products.filter((product) => product.stock_quantity <= product.minimum_stock);
   const todayStr = new Date().toISOString().slice(0, 10);
   const inThirtyDays = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const soldByProduct = movements.reduce<Record<string, number>>((total, movement) => {
+    if (movement.reason === 'sale' && movement.quantity < 0) total[movement.product_id] = (total[movement.product_id] || 0) + Math.abs(movement.quantity);
+    return total;
+  }, {});
   return (
     <div className={styles.inventoryWrap}>
       <div>
@@ -358,19 +362,21 @@ export function InventoryPanel({
           <div className={styles.toolbar}>
             <div><p className="eyebrow">LIVE INVENTORY</p><p className={styles.note}>{low.length} product{low.length === 1 ? '' : 's'} at or below minimum stock.</p></div>
           </div>
-          <div className={styles.tableHeader}>
-            <b>Product</b><b>Minimum</b><b>On hand</b><b>Nearest expiry</b><b>Quick adjust</b>
+          <div className={`${styles.tableHeader} ${styles.inventoryHeader}`}>
+            <b>Product</b><b>Stock status</b><b>Expiry</b><b>Adjust stock</b>
           </div>
           {products.map((product) => (
-            <div className={styles.row} key={product.id}>
+            <div className={`${styles.row} ${styles.inventoryRow}`} key={product.id}>
               <span>
                 <b>{product.name}</b>
                 <small>{product.category_name || 'Uncategorised'} · {product.unit}</small>
               </span>
-              <span>{product.minimum_stock} {product.unit}</span>
-              <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}><b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} remaining` : 'Sold out'}</b></span>
+              <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}>
+                <b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} remaining` : 'Sold out'}</b>
+                <small>Sold: {soldByProduct[product.id] || 0} {product.unit}{product.minimum_stock ? ` · Min ${product.minimum_stock}` : ''}</small>
+              </span>
               <span>{(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date <= todayStr; const expiring = product.expiry_date <= inThirtyDays; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring soon' : 'Good'} · {product.expiry_date}</small>; })()}</span>
-              <span>
+              <span className={styles.adjustControl}>
                 <input
                   className={styles.qty}
                   type="number"
@@ -378,28 +384,11 @@ export function InventoryPanel({
                   value={qty[product.id] ?? '1'}
                   onChange={(event) => setQty({ ...qty, [product.id]: event.target.value })}
                 />
-              </span>
-              <span className={styles.actions}>
                 <button type="button" onClick={() => onRestock(product.id, Number(qty[product.id] ?? '1'))}>Apply</button>
               </span>
             </div>
           ))}
           {!products.length && <p className={styles.empty}>Add products first, then restock from this list.</p>}
-        </section>
-      </div>
-
-      <div>
-        <section className={styles.card}>
-          <p className="eyebrow">STOCK AUDIT LOG</p>
-          <h3 style={{ margin: '6px 0 12px' }}>Recent stock movements</h3>
-          {movements.length ? movements.slice(0, 20).map((m) => (
-            <div className={styles.row} key={m.id} style={{ gridTemplateColumns: '1.5fr .7fr .9fr 1fr' }}>
-              <span><b>{m.product_name}</b><small>{m.note || m.reason}</small></span>
-              <span className={m.quantity < 0 ? styles.low : ''}>{m.quantity > 0 ? `+${m.quantity}` : m.quantity}</span>
-              <span>{m.reason}</span>
-              <span>{new Date(m.created_at).toLocaleDateString()}</span>
-            </div>
-          )) : <p className={styles.empty}>Stock movements will appear here.</p>}
         </section>
       </div>
     </div>

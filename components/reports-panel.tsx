@@ -13,12 +13,14 @@ export function ReportsPanel({
   products,
   customers,
   onOpenReceipt,
+  onEditSale,
   onRefreshShop,
 }: {
   shop: ShopContext;
   products: Product[];
   customers: Customer[];
   onOpenReceipt: (payload: ReceiptPayload) => void;
+  onEditSale: (sale: Sale) => void;
   onRefreshShop: () => Promise<void> | void;
 }) {
   const [range, setRange] = useState<'today' | '7d' | '30d' | 'custom'>('7d');
@@ -275,6 +277,7 @@ export function ReportsPanel({
               <b>{money(s.total - s.returned_amount, shop.currency)}</b>
               <div style={{ display: 'flex', gap: 6 }}>
                 <button type="button" className="mini-btn" onClick={() => viewReceipt(s)}><ReceiptText size={14} /> Receipt</button>
+                <button type="button" className="mini-btn" onClick={() => onEditSale(s)}>Edit</button>
                 {s.status !== 'returned' && (
                   <button type="button" className="mini-btn warn" onClick={() => openReturn(s)}><RotateCcw size={14} /> Return</button>
                 )}
@@ -326,6 +329,7 @@ export function ReportsPanel({
             <h2 style={{ margin: '0 0 8px' }}>Return items · #{returnSale.receipt_number}</h2>
             <p>Returned quantities go straight back into stock.</p>
             <form className="stack-form" onSubmit={submitReturn} style={{ marginTop: 12 }}>
+              <button type="button" className="mini-btn warn" onClick={() => setReturnQty(Object.fromEntries(returnItems.map((item) => [item.id, String(Math.max(0, item.quantity - (item.returned_qty ?? 0)))])))}>Return full bill</button>
               {returnItems.map((item) => {
                 const maxRet = Math.max(0, item.quantity - (item.returned_qty ?? 0));
                 return (

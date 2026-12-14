@@ -381,6 +381,7 @@ export default function Home() {
             products={products}
             customers={customers}
             onOpenReceipt={setActiveReceipt}
+            onEditSale={openRecentBill}
             onRefreshShop={refresh}
           />
         )}
