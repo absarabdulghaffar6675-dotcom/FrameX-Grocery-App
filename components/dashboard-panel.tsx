@@ -25,7 +25,7 @@ export function DashboardPanel({
   const labels = Array.from({ length: 7 }, (_, index) => {
     const date = new Date();
     date.setDate(date.getDate() - (6 - index));
-    return days[(date.getDay() + 6) % 7];
+    return `${days[(date.getDay() + 6) % 7]} ${date.getDate()}`;
   });
 
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -49,7 +49,7 @@ export function DashboardPanel({
             <span><TrendingUp size={15} /> This week</span>
           </div>
           <div className="chart">
-            <div className="bars">{data.weekBars.map((value, index) => <i key={index} style={{ height: `${Math.max(6, (value / maxBar) * 100)}%` }} />)}</div>
+            <div className="bars">{data.weekBars.map((value, index) => <i key={index} title={`${labels[index]}: ${money(value, currency)}`} className={value === 0 ? 'zero-bar' : ''} style={{ height: value === 0 ? '0%' : `${Math.max(3, (value / maxBar) * 100)}%` }} />)}</div>
             <div className="days">{labels.map((day, idx) => <span key={`${day}-${idx}`}>{day}</span>)}</div>
           </div>
         </section>

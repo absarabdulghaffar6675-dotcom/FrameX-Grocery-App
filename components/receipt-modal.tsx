@@ -47,7 +47,7 @@ export function ReceiptModal({
             <span>DATE & TIME: {new Date(payload.sale.created_at).toLocaleString()}</span>
             <span>METHOD: {payload.sale.payment_method}</span>
           </div>
-          <p className="receipt-customer">CUSTOMER: {payload.customerName || 'WALK-IN CUSTOMER'}</p>
+          <p className="receipt-customer">Customer: {payload.customerName || 'Walk-in customer'}</p>
           <div className="receipt-rule" />
           <div className="receipt-columns receipt-column-head"><span>Item</span><span>Qty</span><span>Price</span><span>Total</span></div>
           <div className="receipt-rule" />
@@ -55,7 +55,7 @@ export function ReceiptModal({
             {payload.items.map((item, idx) => (
               <div key={idx} className="receipt-columns receipt-item">
                 <span>{item.name}</span>
-                <span>{item.qty} {item.unit || ''}</span>
+                <span className="receipt-qty-unit">{item.qty} {item.unit || ''}</span>
                 <span>{item.unitPrice.toLocaleString()}</span>
                 <b>{item.lineTotal.toLocaleString()}</b>
               </div>
