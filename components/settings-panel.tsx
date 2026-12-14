@@ -1,7 +1,7 @@
 'use client';
 import { ChangeEvent, FormEvent, useState } from 'react';
 import { Bluetooth, Upload } from 'lucide-react';
-import { connectBluetoothPrinter, getConnectedPrinterName, isWebBluetoothSupported } from '../lib/printer';
+import { connectBluetoothPrinter, getConnectedPrinterName, isWebBluetoothSupported, printBluetoothTestPage } from '../lib/printer';
 import { supabase } from '../lib/supabase/client';
 import type { ShopContext } from '../lib/types';
 
@@ -81,6 +81,16 @@ export function SettingsPanel({
     }
   }
 
+  async function testPrinter() {
+    try {
+      setMessage('Sending test receipt…');
+      await printBluetoothTestPage(shop.shopName);
+      setMessage(`Test receipt sent to ${getConnectedPrinterName()}.`);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Test print failed.');
+    }
+  }
+
   return (
     <div className="panel-split">
       <section className="table-card">
@@ -138,6 +148,7 @@ export function SettingsPanel({
           >
             <Bluetooth size={16} /> {printerName ? 'Reconnect printer' : 'Connect Bluetooth printer'}
           </button>
+          {printerName && <button type="button" className="green" style={{ marginTop: 10 }} onClick={testPrinter}><Bluetooth size={16} /> Test print</button>}
           {!isWebBluetoothSupported() && <p className="pos-message" style={{ marginTop: 10 }}>Bluetooth pairing needs Chrome or Edge over HTTPS. It is not available in this browser.</p>}
         </div>
         <hr style={{ border: 0, borderTop: '1px solid #edf1f4', width: '100%' }} />

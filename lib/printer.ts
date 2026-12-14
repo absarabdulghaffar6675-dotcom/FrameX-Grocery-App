@@ -8,6 +8,23 @@ export type ReceiptPayload = {
   customerName?: string | null;
 };
 
+async function writeToConnectedPrinter(bytes: Uint8Array) {
+  if (!connectedCharacteristic) await connectBluetoothPrinter();
+  if (!connectedCharacteristic) throw new Error('Printer is not connected.');
+  for (let offset = 0; offset < bytes.length; offset += 128) {
+    const chunk = bytes.slice(offset, offset + 128);
+    if (connectedCharacteristic.properties.writeWithoutResponse && connectedCharacteristic.writeValueWithoutResponse) {
+      await connectedCharacteristic.writeValueWithoutResponse(chunk);
+    } else if (connectedCharacteristic.writeValueWithResponse) {
+      await connectedCharacteristic.writeValueWithResponse(chunk);
+    } else if (connectedCharacteristic.writeValue) {
+      await connectedCharacteristic.writeValue(chunk);
+    } else {
+      throw new Error('This printer has no supported BLE write method. Use Print / PDF or an ESC/POS BLE printer.');
+    }
+  }
+}
+
 function padLine(left: string, right: string, width = 32) {
   const cleanLeft = left.slice(0, Math.max(1, width - right.length - 1));
   const spaces = Math.max(1, width - cleanLeft.length - right.length);
@@ -104,6 +121,8 @@ export async function connectBluetoothPrinter(): Promise<string> {
     acceptAllDevices: true,
     optionalServices: [
       '000018f0-0000-1000-8000-00805f9b34fb',
+      '0000ffe0-0000-1000-8000-00805f9b34fb',
+      '0000ff00-0000-1000-8000-00805f9b34fb',
       '49535343-fe7d-4ae5-8fa9-9fafd205e455',
       'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
     ],
@@ -127,22 +146,23 @@ export async function connectBluetoothPrinter(): Promise<string> {
 }
 
 export async function printViaBluetooth(payload: ReceiptPayload) {
-  if (!connectedCharacteristic) {
-    await connectBluetoothPrinter();
-  }
-  if (!connectedCharacteristic) throw new Error('Printer is not connected.');
-  const bytes = buildEscPosReceiptBytes(payload);
-  // Chunk at 128 bytes for BLE MTU compatibility
-  for (let offset = 0; offset < bytes.length; offset += 128) {
-    const chunk = bytes.slice(offset, offset + 128);
-    if (connectedCharacteristic.properties.writeWithoutResponse && connectedCharacteristic.writeValueWithoutResponse) {
-      await connectedCharacteristic.writeValueWithoutResponse(chunk);
-    } else if (connectedCharacteristic.writeValueWithResponse) {
-      await connectedCharacteristic.writeValueWithResponse(chunk);
-    } else if (connectedCharacteristic.writeValue) {
-      await connectedCharacteristic.writeValue(chunk);
-    } else {
-      throw new Error('This printer has no supported BLE write method. Use Print / PDF or an ESC/POS BLE printer.');
-    }
-  }
+  await writeToConnectedPrinter(buildEscPosReceiptBytes(payload));
+}
+
+export async function printBluetoothTestPage(shopName: string) {
+  const encoder = new TextEncoder();
+  const content = [
+    '\x1b\x40',
+    shopName.toUpperCase(),
+    'FrameX Bluetooth printer test',
+    '--------------------------------',
+    'Product name          Qty x Rate',
+    'Sample Item           2 x 100',
+    '--------------------------------',
+    'If this prints clearly, receipts',
+    'will include item name, quantity,',
+    'rate and total automatically.',
+    '\n\n\n\x1d\x56\x41\x03',
+  ].join('\n');
+  await writeToConnectedPrinter(encoder.encode(content));
 }
