@@ -109,7 +109,7 @@ export async function connectBluetoothPrinter(): Promise<string> {
     ],
   });
 
-  if (!device.gatt) throw new Error('Selected printer has no GATT service.');
+  if (!device.gatt) throw new Error(`“${device.name || 'Selected device'}” is not a BLE printer. Browser Bluetooth cannot use classic Bluetooth printers; use Print / PDF or a BLE ESC/POS model.`);
   const server = await device.gatt.connect();
   const services = await server.getPrimaryServices();
 
@@ -123,7 +123,7 @@ export async function connectBluetoothPrinter(): Promise<string> {
     }
   }
 
-  throw new Error('No writable print characteristic was found on that Bluetooth device.');
+  throw new Error(`“${device.name || 'Selected device'}” connected but has no writable BLE print channel. It may be a classic Bluetooth or unsupported printer. Use Print / PDF or a BLE ESC/POS printer.`);
 }
 
 export async function printViaBluetooth(payload: ReceiptPayload) {

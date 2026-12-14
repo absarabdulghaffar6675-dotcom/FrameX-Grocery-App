@@ -20,7 +20,7 @@ import { PosPanel } from '../components/pos-panel';
 import { ReceiptModal } from '../components/receipt-modal';
 import { ReportsPanel } from '../components/reports-panel';
 import { SettingsPanel } from '../components/settings-panel';
-import { initials } from '../lib/format';
+import { initials, productTone } from '../lib/format';
 import {
   applyQueuedStockDeductions,
   loadQueuedSales,
@@ -74,6 +74,7 @@ export default function Home() {
   const [dashboard, setDashboard] = useState<DashboardData>(emptyDash);
   const [receiptToast, setReceiptToast] = useState('');
   const [activeReceipt, setActiveReceipt] = useState<ReceiptPayload | null>(null);
+  const [receiptCart, setReceiptCart] = useState<CartLine[]>([]);
   const [online, setOnline] = useState(true);
   const [queuedCount, setQueuedCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -206,6 +207,16 @@ export default function Home() {
     if (!shop) return;
     const items = await loadSaleItems(sale.id);
     const customer = customers.find((c) => c.id === sale.customer_id);
+    const reusableLines = items.flatMap((item) => {
+      const current = products.find((product) => product.id === item.product_id);
+      if (!current || current.stock_quantity <= 0) return [];
+      return [{
+        id: current.id, name: current.name, price: current.sale_price, purchase: current.purchase_price,
+        qty: Math.min(item.quantity, current.stock_quantity), stock: current.stock_quantity, unit: current.unit,
+        tone: productTone(current.name), image_url: current.image_url,
+      }];
+    });
+    setReceiptCart(reusableLines);
     setActiveReceipt({
       shop,
       sale,
@@ -372,7 +383,14 @@ export default function Home() {
         <ReceiptModal
           payload={activeReceipt}
           logoUrl={shop?.logoUrl}
-          onClose={() => setActiveReceipt(null)}
+          onClose={() => { setActiveReceipt(null); setReceiptCart([]); }}
+          onReuseAsNewBill={receiptCart.length ? () => {
+            setCart(receiptCart);
+            setActiveReceipt(null);
+            setReceiptCart([]);
+            setTab('POS Billing');
+            setReceiptToast('Order copied into a new editable bill. The original receipt remains unchanged for tracking.');
+          } : undefined}
         />
       )}
 

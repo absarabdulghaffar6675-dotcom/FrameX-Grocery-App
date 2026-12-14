@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Bluetooth, Printer, X } from 'lucide-react';
+import { Bluetooth, ClipboardPenLine, Printer, X } from 'lucide-react';
 import { money } from '../lib/format';
 import { getConnectedPrinterName, isWebBluetoothSupported, printViaBluetooth, type ReceiptPayload } from '../lib/printer';
 
@@ -8,10 +8,12 @@ export function ReceiptModal({
   payload,
   logoUrl,
   onClose,
+  onReuseAsNewBill,
 }: {
   payload: ReceiptPayload;
   logoUrl?: string | null;
   onClose: () => void;
+  onReuseAsNewBill?: () => void;
 }) {
   const [btStatus, setBtStatus] = useState(getConnectedPrinterName() ? `Connected: ${getConnectedPrinterName()}` : '');
   const [busy, setBusy] = useState(false);
@@ -76,6 +78,11 @@ export function ReceiptModal({
         {btStatus && <p className="pos-message no-print" style={{ marginTop: 10 }}>{btStatus}</p>}
 
         <div className="receipt-actions no-print">
+          {onReuseAsNewBill && (
+            <button type="button" className="bt-btn" onClick={onReuseAsNewBill} title="Copy items into a new editable bill">
+              <ClipboardPenLine size={16} /> Edit as new bill
+            </button>
+          )}
           <button type="button" className="green" onClick={() => window.print()}>
             <Printer size={16} /> Print / PDF
           </button>

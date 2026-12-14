@@ -127,7 +127,7 @@ export function SettingsPanel({
           <p className="eyebrow">HARDWARE & PRINTER</p>
           <h2 style={{ margin: '6px 0 8px', fontSize: 18 }}>Bluetooth thermal printer</h2>
           <p className="empty-copy" style={{ padding: 0 }}>
-            {printerName ? `Connected: ${printerName}` : 'Pair a 58mm/80mm BLE ESC/POS printer (Chrome/Android) or use browser Print / PDF.'}
+            {printerName ? `Connected device: ${printerName}` : 'Works only with BLE ESC/POS printers in Chrome or Edge. Most classic Bluetooth thermal printers cannot pair from a browser; use Print / PDF for those devices.'}
           </p>
           <button
             type="button"
@@ -138,6 +138,7 @@ export function SettingsPanel({
           >
             <Bluetooth size={16} /> {printerName ? 'Reconnect printer' : 'Connect Bluetooth printer'}
           </button>
+          {!isWebBluetoothSupported() && <p className="pos-message" style={{ marginTop: 10 }}>Bluetooth pairing needs Chrome or Edge over HTTPS. It is not available in this browser.</p>}
         </div>
         <hr style={{ border: 0, borderTop: '1px solid #edf1f4', width: '100%' }} />
         <div>

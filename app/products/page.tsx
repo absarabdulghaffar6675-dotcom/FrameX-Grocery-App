@@ -101,7 +101,7 @@ export default function ProductsPage() {
       </div>
       {message && <p className={styles.message}>{message}</p>}
       {tab === 'Catalogue'
-        ? <ProductsPanel shopId={shopId} products={products} categories={categories} initialBarcode={initialBarcode} onChange={load} />
+        ? <ProductsPanel shopId={shopId} products={products} categories={categories} batches={batches} initialBarcode={initialBarcode} onChange={load} />
         : <InventoryPanel products={products} batches={batches} movements={movements} onRestock={restock} onReceiveBatch={receiveBatch} />}
     </main>
   );
