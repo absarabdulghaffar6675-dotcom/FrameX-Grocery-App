@@ -227,7 +227,7 @@ export function ProductsPanel({
             <span>{product.category_name || 'Uncategorised'}</span>
             <span>Rs. {product.sale_price.toLocaleString()}</span>
             <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}>
-              <b>{product.stock_quantity} {product.unit}</b>
+              <b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} remaining` : 'Sold out'}</b>
               {(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry date</small>; const expired = product.expiry_date <= today; const expiring = product.expiry_date <= soon; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring soon' : 'Expiry'}: {product.expiry_date}</small>; })()}
             </span>
             <span className={styles.actions}>
@@ -351,17 +351,8 @@ export function InventoryPanel({
   const low = products.filter((product) => product.stock_quantity <= product.minimum_stock);
   const todayStr = new Date().toISOString().slice(0, 10);
   const inThirtyDays = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
-  const expiredCount = products.filter((p) => p.expiry_date && p.expiry_date <= todayStr).length;
-  const expiringCount = products.filter((p) => p.expiry_date && p.expiry_date > todayStr && p.expiry_date <= inThirtyDays).length;
-
   return (
     <div className={styles.inventoryWrap}>
-      <div className={styles.inventorySummary}>
-        <div><small>Total products</small><b>{products.length}</b><span>catalogue items</span></div>
-        <div><small>Low stock</small><b className={low.length ? styles.warnText : ''}>{low.length}</b><span>needs restocking</span></div>
-        <div><small>Expiring soon</small><b className={expiringCount ? styles.warnText : ''}>{expiringCount}</b><span>within 30 days</span></div>
-        <div><small>Expired products</small><b className={expiredCount ? styles.dangerText : ''}>{expiredCount}</b><span>not for sale</span></div>
-      </div>
       <div>
         <section className={styles.card}>
           <div className={styles.toolbar}>
@@ -377,7 +368,7 @@ export function InventoryPanel({
                 <small>{product.category_name || 'Uncategorised'} · {product.unit}</small>
               </span>
               <span>{product.minimum_stock} {product.unit}</span>
-              <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}><b>{product.stock_quantity}</b> {product.unit}</span>
+              <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}><b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} remaining` : 'Sold out'}</b></span>
               <span>{(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date <= todayStr; const expiring = product.expiry_date <= inThirtyDays; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring soon' : 'Good'} · {product.expiry_date}</small>; })()}</span>
               <span>
                 <input

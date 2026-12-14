@@ -1,5 +1,6 @@
 'use client';
 import { FormEvent, useMemo, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { money } from '../lib/format';
 import { loadCustomerLedger } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
@@ -94,6 +95,19 @@ export function CustomersPanel({
     await onChange();
   }
 
+  async function deleteCustomer(customer: Customer) {
+    if (!supabase || !confirm(`Delete ${customer.name}? This is only available when their balance is settled.`)) return;
+    if (customer.balance !== 0) {
+      setMessage('Settle this customer’s balance before deleting the account.');
+      return;
+    }
+    const { error } = await supabase.from('customers').delete().eq('id', customer.id);
+    if (error) { setMessage(error.message); return; }
+    if (selected?.id === customer.id) { setSelected(null); setLedger([]); }
+    setMessage('Customer deleted.');
+    await onChange();
+  }
+
   return (
     <div className="panel-split">
       <section className="table-card">
@@ -123,6 +137,7 @@ export function CustomersPanel({
             <b className={c.balance > 0 ? 'due-amt' : 'ok-amt'}>
               {c.balance > 0 ? `Due ${money(c.balance, currency)}` : c.balance < 0 ? `Adv ${money(Math.abs(c.balance), currency)}` : 'Settled'}
             </b>
+            <button className="customer-delete" type="button" title={`Delete ${c.name}`} onClick={(event) => { event.stopPropagation(); deleteCustomer(c); }}><Trash2 size={15} /></button>
           </div>
         )) : <p className="empty-copy">No customers yet. Add a customer to track credit (khata) bills.</p>}
 

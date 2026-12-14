@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Bluetooth, ClipboardPenLine, Printer, X } from 'lucide-react';
+import { Bluetooth, ClipboardPenLine, MessageCircle, Printer, X } from 'lucide-react';
 import { money } from '../lib/format';
 import { getConnectedPrinterName, isWebBluetoothSupported, printViaBluetooth, type ReceiptPayload } from '../lib/printer';
 
@@ -29,6 +29,18 @@ export function ReceiptModal({
     } finally {
       setBusy(false);
     }
+  }
+
+  function shareOnWhatsApp() {
+    const phone = (payload.customerPhone || '').replace(/\D/g, '');
+    const destination = phone ? `https://wa.me/${phone.startsWith('0') ? `92${phone.slice(1)}` : phone}` : 'https://wa.me/';
+    const text = [
+      `${payload.shop.shopName} receipt #${payload.sale.receipt_number}`,
+      ...payload.items.map((item) => `${item.name} — ${item.qty} ${item.unit || ''} — ${item.lineTotal}`),
+      `Total: ${money(payload.sale.total, payload.shop.currency)}`,
+      `Payment: ${payload.sale.payment_method}`,
+    ].join('\n');
+    window.open(`${destination}?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   }
 
   return (
@@ -101,6 +113,9 @@ export function ReceiptModal({
             title={isWebBluetoothSupported() ? 'Print via Bluetooth ESC/POS' : 'Requires Chrome/Edge Web Bluetooth'}
           >
             <Bluetooth size={16} /> {busy ? 'Printing…' : 'Bluetooth'}
+          </button>
+          <button type="button" className="bt-btn" onClick={shareOnWhatsApp} title="Send receipt on WhatsApp">
+            <MessageCircle size={16} /> WhatsApp
           </button>
         </div>
       </div>

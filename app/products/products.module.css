@@ -10,9 +10,9 @@
 .row small{color:#7c899c;display:block;margin-top:3px}
 .low{color:#d77906;font-weight:700}
 .expiryOk,.expiring,.expired,.noExpiry{display:inline-block;width:max-content;margin-top:4px;border-radius:99px;padding:3px 7px;font-size:10px;font-weight:800;line-height:1.2}.expiryOk{color:#07833a;background:#e8f9ee}.expiring{color:#a86400;background:#fff3da}.expired{color:#b32929;background:#ffebeb}.noExpiry{color:#778599;background:#f0f3f7}
-.form{display:grid;gap:12px}
-.form label{font-size:12px;font-weight:700;display:grid;gap:6px;color:#45546d}
-.form input,.form select{border:1px solid #dce3eb;border-radius:8px;padding:10px;background:#fff}
+.form{display:grid;gap:12px;min-width:0}
+.form label{font-size:12px;font-weight:700;display:grid;gap:6px;color:#45546d;min-width:0}
+.form input,.form select{border:1px solid #dce3eb;border-radius:8px;padding:10px;background:#fff;width:100%;min-width:0}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .message{font-size:12px;padding:9px;border-radius:7px;background:#fff5dc;color:#875500;margin-bottom:12px}
 .empty{color:#7b899d;text-align:center;padding:35px;font-size:13px}
@@ -39,3 +39,4 @@
   .row span:nth-child(2){display:none}.row span:nth-child(4){grid-column:1/-1}.inventorySummary{grid-template-columns:repeat(2,1fr)}
   .actions{grid-column:1/-1;justify-content:flex-start}
 }
+@media(max-width:480px){.grid{grid-template-columns:1fr}.toolbar{flex-wrap:wrap}.toolbar .search{flex-basis:100%}.toolbar button{width:100%;justify-content:center}}

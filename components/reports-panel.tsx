@@ -128,8 +128,9 @@ export function ReportsPanel({
     setReturnItems(items);
     const defaults: Record<string, string> = {};
     for (const item of items) {
-      const returnable = Math.max(0, item.quantity - (item.returned_qty ?? 0));
-      defaults[item.id] = returnable > 0 ? String(returnable) : '0';
+      // Do not preselect every line. The cashier explicitly chooses only the
+      // items being returned, so a one-item return cannot empty the whole bill.
+      defaults[item.id] = '0';
     }
     setReturnQty(defaults);
     setRefundMethod(sale.credit_amount > 0 && sale.customer_id ? 'Credit Adjustment' : 'Cash');

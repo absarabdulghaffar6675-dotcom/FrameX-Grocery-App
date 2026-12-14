@@ -90,6 +90,11 @@ export function PosPanel({
     return { price: line.price, unit: undefined };
   }
 
+  function cartRateLabel(line: CartLine) {
+    const rate = receiptRate(line);
+    return `${money(rate.price, currency)}${rate.unit ? `/${rate.unit}` : ''}`;
+  }
+
   useEffect(() => {
     if (method === 'Credit' && !customerId && customers.length === 1) {
       setCustomerId(customers[0].id);
@@ -338,16 +343,12 @@ export function PosPanel({
       return;
     }
 
-    let resolvedCustomerId = customerId;
-    let resolvedCustomerName = customers.find((c) => c.id === customerId)?.name ?? null;
-    let resolvedCustomerPhone = customers.find((c) => c.id === customerId)?.phone ?? null;
-    if (!resolvedCustomerId && walkIn.name.trim() && supabase && shop) {
-      const { data: createdCustomer, error: customerError } = await supabase.from('customers').insert({ shop_id: shop.shopId, name: walkIn.name.trim(), phone: walkIn.phone.trim() || null }).select('id,name,phone').single();
-      if (customerError) { setMessage(customerError.message); return; }
-      resolvedCustomerId = createdCustomer.id;
-      resolvedCustomerName = createdCustomer.name;
-      resolvedCustomerPhone = createdCustomer.phone;
-    }
+    // Walk-in details belong to this receipt only. The Customers page contains
+    // only accounts deliberately created from the Customers screen.
+    const resolvedCustomerId = customerId;
+    const selectedCustomer = customers.find((c) => c.id === customerId);
+    const resolvedCustomerName = selectedCustomer?.name ?? (walkIn.name.trim() || null);
+    const resolvedCustomerPhone = selectedCustomer?.phone ?? (walkIn.phone.trim() || null);
     const itemsSnapshot = cart.map((line) => {
       const rate = receiptRate(line);
       return {
@@ -531,13 +532,15 @@ export function PosPanel({
           {cart.map((line, index) => (
             <div className="cart-line" key={line.id}>
               <span className={`product-art mini ${line.tone}`}>{line.name.slice(0, 1)}</span>
-              <div className="line-name"><b>{line.name}</b><small>{money(line.price, currency)}</small></div>
-              <div className="quantity">
-                <button type="button" onClick={() => changeQty(index, -1)}><Minus size={13} /></button>
-                <input aria-label={`${line.name} quantity`} type="number" min="0.001" step={['kg','gram','liter','milliliter'].includes(line.unit) ? '0.001' : '1'} value={line.qty === 0 ? '' : line.qty} onChange={(e) => setQuantity(index, e.target.value)} onBlur={() => validateQuantity(index)} />
-                <button type="button" onClick={() => changeQty(index, 1)}><Plus size={13} /></button>
+              <div className="line-name"><b>{line.name}</b><small>{cartRateLabel(line)}</small></div>
+              <div className="line-controls">
+                <div className="quantity">
+                  <button type="button" onClick={() => changeQty(index, -1)}><Minus size={13} /></button>
+                  <input aria-label={`${line.name} quantity`} type="number" min="0.001" step={['kg','gram','liter','milliliter'].includes(line.unit) ? '0.001' : '1'} value={line.qty === 0 ? '' : line.qty} onChange={(e) => setQuantity(index, e.target.value)} onBlur={() => validateQuantity(index)} />
+                  <button type="button" onClick={() => changeQty(index, 1)}><Plus size={13} /></button>
+                </div>
+                {['kg','gram','liter','milliliter'].includes(line.unit) && <select className="cart-unit" aria-label={`${line.name} unit`} value={line.unit} onChange={(e) => switchUnit(index, e.target.value)}>{(line.unit === 'kg' || line.unit === 'gram') ? <><option value="kg">kg</option><option value="gram">g</option></> : <><option value="liter">L</option><option value="milliliter">ml</option></>}</select>}
               </div>
-              {['kg','gram','liter','milliliter'].includes(line.unit) && <select className="cart-unit" aria-label={`${line.name} unit`} value={line.unit} onChange={(e) => switchUnit(index, e.target.value)}>{(line.unit === 'kg' || line.unit === 'gram') ? <><option value="kg">kg</option><option value="gram">g</option></> : <><option value="liter">L</option><option value="milliliter">ml</option></>}</select>}
               <b>{money(line.price * line.qty, currency)}</b>
               <button type="button" onClick={() => setCart((current) => current.filter((_, lineIndex) => lineIndex !== index))}><X size={16} /></button>
             </div>
