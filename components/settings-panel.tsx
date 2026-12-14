@@ -127,7 +127,7 @@ export function SettingsPanel({
           <p className="eyebrow">HARDWARE & PRINTER</p>
           <h2 style={{ margin: '6px 0 8px', fontSize: 18 }}>Bluetooth thermal printer</h2>
           <p className="empty-copy" style={{ padding: 0 }}>
-            {printerName ? `Connected device: ${printerName}` : 'Works only with BLE ESC/POS printers in Chrome or Edge. Most classic Bluetooth thermal printers cannot pair from a browser; use Print / PDF for those devices.'}
+            {printerName ? `Connected device: ${printerName}` : 'Choose a printer to show its Bluetooth name. Works only with BLE ESC/POS printers in Chrome or Edge; most classic Bluetooth thermal printers cannot pair from a browser.'}
           </p>
           <button
             type="button"

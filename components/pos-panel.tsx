@@ -392,7 +392,7 @@ export function PosPanel({
 
         <div className="pos-category-bar">
           <b>Categories</b>
-          <div>
+          <div className="pos-category-carousel" aria-label="Product categories">
             {categories.map((category) => <button key={category} type="button" className={activeCategory === category ? 'active' : ''} onClick={() => { setActiveCategory(category); setQuery(''); }}>{category}</button>)}
           </div>
         </div>
@@ -404,8 +404,9 @@ export function PosPanel({
               Manage products
             </button>
           </div>
+          <div className="pos-items-scroll">
           {visible.length ? visible.map((product) => (
-            <button onClick={() => add(product)} className="list-product" key={product.id} type="button">
+            <button onClick={() => add(product)} className="list-product pos-product-card" key={product.id} type="button">
               {product.image_url
                 ? <img src={product.image_url} alt={product.name} className="product-img mini" />
                 : <span className={`product-art mini ${productTone(product.name)}`}>{product.name.slice(0, 1)}</span>}
@@ -416,6 +417,7 @@ export function PosPanel({
               <Plus size={19} />
             </button>
           )) : <p className="empty-copy">{query ? 'No in-stock products match your search.' : activeCategory ? 'No in-stock items in this category.' : 'Choose a category above, search by name, or scan a barcode.'}</p>}
+          </div>
         </div>
       </section>
 

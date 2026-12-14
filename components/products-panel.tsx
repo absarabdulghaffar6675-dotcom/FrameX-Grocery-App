@@ -232,7 +232,7 @@ export function ProductsPanel({
             <span>Rs. {product.sale_price.toLocaleString()}</span>
             <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}>
               <b>{product.stock_quantity} {product.unit}</b>
-              {(() => { const batch = expiryByProduct.get(product.id); if (!batch) return <small className={styles.noExpiry}>No expiry batch</small>; const expired = Boolean(batch.expiry_date && batch.expiry_date <= today); const expiring = Boolean(batch.expiry_date && batch.expiry_date <= soon); return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Expiry'}: {batch.expiry_date}</small>; })()}
+              {(() => { const batch = expiryByProduct.get(product.id); if (!batch) return <small className={styles.noExpiry}>No expiry date</small>; const expired = Boolean(batch.expiry_date && batch.expiry_date <= today); const expiring = Boolean(batch.expiry_date && batch.expiry_date <= soon); return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring soon' : 'Expiry'}: {batch.expiry_date}</small>; })()}
             </span>
             <span className={styles.actions}>
               <button type="button" onClick={() => startEdit(product)}>Edit</button>
@@ -402,7 +402,7 @@ export function InventoryPanel({
         <div><small>Total products</small><b>{products.length}</b><span>catalogue items</span></div>
         <div><small>Low stock</small><b className={low.length ? styles.warnText : ''}>{low.length}</b><span>needs restocking</span></div>
         <div><small>Expiring soon</small><b className={expiringCount ? styles.warnText : ''}>{expiringCount}</b><span>within 30 days</span></div>
-        <div><small>Expired batches</small><b className={expiredCount ? styles.dangerText : ''}>{expiredCount}</b><span>not for sale</span></div>
+        <div><small>Expired products</small><b className={expiredCount ? styles.dangerText : ''}>{expiredCount}</b><span>not for sale</span></div>
       </div>
       <div className={styles.layout}>
         <section className={styles.card}>
@@ -439,8 +439,8 @@ export function InventoryPanel({
         </section>
 
         <aside className={styles.card}>
-          <p className="eyebrow">FEFO BATCH RECEIVING</p>
-          <h2>Receive batch with expiry</h2>
+          <p className="eyebrow">STOCK RECEIVING</p>
+          <h2>Add stock & expiry date</h2>
           <form className={styles.form} onSubmit={submitBatch}>
             <label>Product
               <select
@@ -455,7 +455,7 @@ export function InventoryPanel({
               <label>Quantity
                 <input required min="0.001" step="0.001" type="number" value={batchForm.quantity} onChange={(e) => setBatchForm({ ...batchForm, quantity: e.target.value })} />
               </label>
-              <label>Batch number
+              <label>Reference number
                 <input placeholder="Auto if blank" value={batchForm.batchNumber} onChange={(e) => setBatchForm({ ...batchForm, batchNumber: e.target.value })} />
               </label>
             </div>
@@ -479,20 +479,20 @@ export function InventoryPanel({
 
       <div className={styles.grid}>
         <section className={styles.card}>
-          <p className="eyebrow">ACTIVE BATCHES (FEFO ORDER)</p>
-          <h3 style={{ margin: '6px 0 12px' }}>Earliest expiry sells first</h3>
+          <p className="eyebrow">PRODUCT EXPIRY</p>
+          <h3 style={{ margin: '6px 0 12px' }}>Earliest expiry is sold first</h3>
           {batches.length ? batches.map((b) => {
             const expired = Boolean(b.expiry_date && b.expiry_date <= todayStr);
             const expiring = Boolean(b.expiry_date && b.expiry_date > todayStr && b.expiry_date <= inThirtyDays);
             return (
               <div className={styles.row} key={b.id} style={{ gridTemplateColumns: '1.5fr 1fr 1fr 1fr' }}>
-                <span><b>{b.product_name}</b><small>Batch {b.batch_number}</small></span>
+                <span><b>{b.product_name}</b><small>Stock reference: {b.batch_number}</small></span>
                 <span>Rem: <b>{b.remaining_quantity}</b> / {b.quantity}</span>
                 <span>{b.expiry_date ? <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Expiry'} · {b.expiry_date}</small> : <small className={styles.noExpiry}>No expiry</small>}</span>
                 <span>Rs. {b.purchase_price.toLocaleString()}</span>
               </div>
             );
-          }) : <p className={styles.empty}>No batches recorded yet. Use “Receive batch with expiry” to track FEFO batches.</p>}
+          }) : <p className={styles.empty}>No expiry dates recorded yet. Add stock with an expiry date to receive alerts.</p>}
         </section>
 
         <section className={styles.card}>

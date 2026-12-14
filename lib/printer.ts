@@ -118,7 +118,7 @@ export async function connectBluetoothPrinter(): Promise<string> {
     const writable = chars.find((c) => c.properties.writeWithoutResponse || c.properties.writeWithResponse || c.properties.write);
     if (writable) {
       connectedCharacteristic = writable;
-      connectedPrinterName = device.name || 'Thermal Printer';
+      connectedPrinterName = device.name?.trim() || 'Bluetooth printer (device name unavailable)';
       return connectedPrinterName;
     }
   }
