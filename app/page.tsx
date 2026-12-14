@@ -17,6 +17,7 @@ import {
 import { CustomersPanel } from '../components/customers-panel';
 import { DashboardPanel } from '../components/dashboard-panel';
 import { PosPanel } from '../components/pos-panel';
+import { InventoryPanel, ProductsPanel } from '../components/products-panel';
 import { ReceiptModal } from '../components/receipt-modal';
 import { ReportsPanel } from '../components/reports-panel';
 import { SettingsPanel } from '../components/settings-panel';
@@ -34,11 +35,12 @@ import {
   loadDashboard,
   loadHeldBills,
   loadProducts,
+  loadStockMovements,
   loadSaleItems,
   requireShop,
 } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
-import type { CartLine, Customer, DashboardData, HeldBill, Product, Sale, ShopContext } from '../lib/types';
+import type { CartLine, Category, Customer, DashboardData, HeldBill, Product, Sale, ShopContext, StockMovement } from '../lib/types';
 
 const nav = [
   [Grid2X2, 'Dashboard'],
@@ -68,6 +70,8 @@ export default function Home() {
   const [tab, setTab] = useState('Dashboard');
   const [shop, setShop] = useState<ShopContext | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [movements, setMovements] = useState<StockMovement[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -87,16 +91,19 @@ export default function Home() {
     try {
       const context = await requireShop();
       setShop(context);
-      const [nextProducts, nextCategories, nextCustomers, nextHeld] = await Promise.all([
+      const [nextProducts, nextCategories, nextCustomers, nextHeld, nextMovements] = await Promise.all([
         loadProducts(),
         loadCategories(),
         loadCustomers(),
         loadHeldBills(),
+        loadStockMovements(),
       ]);
       const queue = loadQueuedSales();
       setQueuedCount(queue.length);
       const adjustedProducts = applyQueuedStockDeductions(nextProducts, queue);
       setProducts(adjustedProducts);
+      setCategories(nextCategories);
+      setMovements(nextMovements);
       setCustomers(nextCustomers);
       setHeldBills(nextHeld);
       setDashboard(await loadDashboard(adjustedProducts));
@@ -186,11 +193,23 @@ export default function Home() {
   }, []);
 
   function go(label: string) {
-    if (label === 'Products' || label === 'Inventory') {
-      location.href = label === 'Inventory' ? '/products?view=inventory' : '/products';
+    setTab(label);
+  }
+
+  async function restock(productId: string, quantity: number) {
+    if (!supabase) return;
+    const { error } = await supabase.rpc('adjust_stock', {
+      p_product_id: productId,
+      p_quantity: quantity,
+      p_reason: quantity < 0 ? 'adjustment' : 'restock',
+      p_note: quantity < 0 ? 'Inventory adjustment' : 'Inventory restock',
+    });
+    if (error) {
+      setMessage(error.message);
       return;
     }
-    setTab(label);
+    setMessage('Stock updated.');
+    await refresh();
   }
 
   async function onSold(sale: Sale, payload: ReceiptPayload) {
@@ -321,8 +340,8 @@ export default function Home() {
           <DashboardPanel
             data={dashboard}
             currency={shop?.currency}
-            onOpenProducts={() => { location.href = '/products'; }}
-            onOpenInventory={() => { location.href = '/products?view=inventory'; }}
+            onOpenProducts={() => setTab('Products')}
+            onOpenInventory={() => setTab('Inventory')}
             onOpenBill={openRecentBill}
           />
         )}
@@ -342,6 +361,14 @@ export default function Home() {
             ready={Boolean(shop)}
             online={online}
           />
+        )}
+
+        {tab === 'Products' && shop && (
+          <ProductsPanel shopId={shop.shopId} products={products} categories={categories} onChange={refresh} />
+        )}
+
+        {tab === 'Inventory' && (
+          <InventoryPanel products={products} movements={movements} onRestock={restock} />
         )}
 
         {tab === 'Customers' && shop && (

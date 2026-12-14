@@ -47,7 +47,7 @@ export function ReceiptModal({
             <span>DATE & TIME: {new Date(payload.sale.created_at).toLocaleString()}</span>
             <span>METHOD: {payload.sale.payment_method}</span>
           </div>
-          <p className="receipt-customer">Customer: {payload.customerName || 'Walk-in customer'}{payload.customerPhone ? ` · ${payload.customerPhone}` : ''}</p>
+          <p className="receipt-customer"><span>Customer: {payload.customerName || 'Walk-in customer'}</span><span>{payload.customerPhone || ''}</span></p>
           <div className="receipt-rule" />
           <div className="receipt-columns receipt-column-head"><span>Item</span><span>Qty</span><span>Price</span><span>Total</span></div>
           <div className="receipt-rule" />
