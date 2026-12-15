@@ -140,6 +140,9 @@ export type DashboardData = {
   todayProfit: number;
   todayBills: number;
   todayItems: number;
+  todayReturns: number;
+  todayReturnedBills: number;
+  todayPartialReturns: number;
   yesterdaySales: number;
   weekSales: number;
   weekBars: number[];

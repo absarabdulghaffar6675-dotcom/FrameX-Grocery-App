@@ -47,9 +47,9 @@ export function PosPanel({
   const [customerId, setCustomerId] = useState('');
   const [partialCredit, setPartialCredit] = useState('');
   const [showHeld, setShowHeld] = useState(false);
-  const [showQuickCustomer, setShowQuickCustomer] = useState(false);
-  const [newCustomer, setNewCustomer] = useState({ name: '', phone: '' });
-  const [walkIn, setWalkIn] = useState({ name: '', phone: '' });
+  const [showCustomerBox, setShowCustomerBox] = useState(false);
+  const [customerDraft, setCustomerDraft] = useState({ name: '', phone: '' });
+  const [saveToKhata, setSaveToKhata] = useState(false);
   const [amountInputs, setAmountInputs] = useState<Record<string, string>>({});
   const [quickAdd, setQuickAdd] = useState<{ barcode: string; name: string; price: string; stock: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -119,9 +119,20 @@ export function PosPanel({
     });
   }, [setCart]);
 
+  const findByBarcode = useCallback((rawCode: string) => {
+    const needle = rawCode.trim().toLowerCase();
+    if (!needle) return undefined;
+    const altNoZero = needle.length === 13 && needle.startsWith('0') ? needle.slice(1) : '';
+    const altWithZero = needle.length === 12 ? `0${needle}` : '';
+    return products.find((p) => {
+      const b = p.barcode?.trim().toLowerCase();
+      if (!b) return false;
+      return b === needle || (altNoZero && b === altNoZero) || (altWithZero && b === altWithZero);
+    });
+  }, [products]);
+
   const handleCameraScan = useCallback((code: string): InlineScanOutcome => {
-    const needle = code.trim().toLowerCase();
-    const match = products.find((p) => p.barcode?.toLowerCase() === needle);
+    const match = findByBarcode(code);
     if (!match) {
       return {
         ok: false,
@@ -134,7 +145,7 @@ export function PosPanel({
     }
     add(match);
     return { ok: true, label: `Added ${match.name} (${money(match.sale_price, currency)})` };
-  }, [products, add, currency]);
+  }, [findByBarcode, add, currency]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || localStorage.getItem('framex_gun_scanner') !== 'enabled') return;
@@ -163,7 +174,7 @@ export function PosPanel({
     event.preventDefault();
     const needle = query.trim().toLowerCase();
     if (!needle) return;
-    const match = products.find((product) => product.barcode?.toLowerCase() === needle)
+    const match = findByBarcode(query)
       || products.find((product) => product.name.toLowerCase() === needle)
       || visible[0];
     if (match) {
@@ -175,6 +186,12 @@ export function PosPanel({
   }
 
   function changeQty(index: number, delta: number) {
+    setAmountInputs((current) => {
+      if (!(String(index) in current)) return current;
+      const copy = { ...current };
+      delete copy[String(index)];
+      return copy;
+    });
     setCart((current) => current.map((line, lineIndex) => {
       if (lineIndex !== index) return line;
       const step = ['kg', 'liter'].includes(line.unit) ? 0.1 : line.unit === 'gram' || line.unit === 'milliliter' ? 100 : 1;
@@ -183,6 +200,12 @@ export function PosPanel({
   }
 
   function setQuantity(index: number, raw: string) {
+    setAmountInputs((current) => {
+      if (!(String(index) in current)) return current;
+      const copy = { ...current };
+      delete copy[String(index)];
+      return copy;
+    });
     if (raw === '') {
       setCart((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: 0 } : line));
       return;
@@ -316,28 +339,30 @@ export function PosPanel({
     await onHeldChanged();
   }
 
-  async function addQuickCustomer(e: FormEvent) {
-    e.preventDefault();
-    if (!supabase || !shop || !newCustomer.name.trim()) return;
+  async function saveCustomerDraft() {
+    if (!supabase || !shop || !customerDraft.name.trim()) return null;
     setBusy(true);
     const { data, error } = await supabase
       .from('customers')
       .insert({
         shop_id: shop.shopId,
-        name: newCustomer.name.trim(),
-        phone: newCustomer.phone.trim() || null,
+        name: customerDraft.name.trim(),
+        phone: customerDraft.phone.trim() || null,
       })
       .select('id')
       .single();
     setBusy(false);
     if (error) {
       setMessage(error.message);
-      return;
+      return null;
     }
-    setNewCustomer({ name: '', phone: '' });
-    setShowQuickCustomer(false);
-    if (data?.id) setCustomerId(data.id);
+    const newId = data?.id ?? null;
+    setCustomerDraft({ name: '', phone: '' });
+    setSaveToKhata(false);
+    setShowCustomerBox(false);
+    if (newId) setCustomerId(newId);
     await onCustomerAdded();
+    return newId;
   }
 
   async function complete() {
@@ -346,21 +371,37 @@ export function PosPanel({
       setMessage('Add products before completing a sale.');
       return;
     }
+
+    const wantsCredit = method === 'Credit' || Number(partialCredit) > 0;
+    let resolvedCustomerId = customerId;
+    let resolvedCustomerName = customers.find((c) => c.id === customerId)?.name ?? (customerDraft.name.trim() || null);
+    let resolvedCustomerPhone = customers.find((c) => c.id === customerId)?.phone ?? (customerDraft.phone.trim() || null);
+
+    if (!resolvedCustomerId && customerDraft.name.trim() && (saveToKhata || wantsCredit)) {
+      if (!online || !supabase) {
+        setMessage('Select an existing customer while offline for credit bills.');
+        return;
+      }
+      const createdId = await saveCustomerDraft();
+      if (!createdId) return;
+      resolvedCustomerId = createdId;
+    }
+
     const creditAmount = method === 'Credit'
       ? totals.total
-      : (customerId && Number(partialCredit) > 0 ? Math.min(totals.total, Number(partialCredit)) : 0);
+      : (resolvedCustomerId && Number(partialCredit) > 0 ? Math.min(totals.total, Number(partialCredit)) : 0);
 
-    if (creditAmount > 0 && !customerId) {
-      setMessage('Select a customer for credit / khata bills.');
+    if (creditAmount > 0 && !resolvedCustomerId) {
+      setShowCustomerBox(true);
+      setMessage('Select an existing customer or enter a customer name for credit / khata bills.');
       return;
     }
 
-    // Walk-in details belong to this receipt only. The Customers page contains
-    // only accounts deliberately created from the Customers screen.
-    const resolvedCustomerId = customerId;
-    const selectedCustomer = customers.find((c) => c.id === customerId);
-    const resolvedCustomerName = selectedCustomer?.name ?? (walkIn.name.trim() || null);
-    const resolvedCustomerPhone = selectedCustomer?.phone ?? (walkIn.phone.trim() || null);
+    const selectedCustomer = customers.find((c) => c.id === resolvedCustomerId);
+    if (selectedCustomer) {
+      resolvedCustomerName = selectedCustomer.name;
+      resolvedCustomerPhone = selectedCustomer.phone;
+    }
     const itemsSnapshot = cart.map((line) => {
       const rate = receiptRate(line);
       return {
@@ -418,10 +459,13 @@ export function PosPanel({
       };
 
       setCart([]);
+      setAmountInputs({});
       setDiscountInput('');
       setPartialCredit('');
       setCustomerId('');
-      setWalkIn({ name: '', phone: '' });
+      setCustomerDraft({ name: '', phone: '' });
+      setSaveToKhata(false);
+      setShowCustomerBox(false);
       setMethod('Cash');
 
       await onSold(offlineSale, {
@@ -458,10 +502,13 @@ export function PosPanel({
 
     const sale = data as Sale;
     setCart([]);
+    setAmountInputs({});
     setDiscountInput('');
     setPartialCredit('');
     setCustomerId('');
-    setWalkIn({ name: '', phone: '' });
+    setCustomerDraft({ name: '', phone: '' });
+    setSaveToKhata(false);
+    setShowCustomerBox(false);
     setMethod('Cash');
 
     await onSold(sale, {
@@ -536,7 +583,7 @@ export function PosPanel({
             <button type="button" className="hold-btn" onClick={holdCurrentBill} disabled={busy || !cart.length}>
               <PauseCircle size={15} /> Hold
             </button>
-            <button type="button" onClick={() => setCart([])}><Trash2 size={17} /> Clear</button>
+            <button type="button" onClick={() => { setCart([]); setAmountInputs({}); }}><Trash2 size={17} /> Clear</button>
           </div>
         </div>
 
@@ -564,25 +611,67 @@ export function PosPanel({
         <div className="cart-bottom">
           <div className="customer-row">
             <UserRound size={17} />
-            <select aria-label="Customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-              <option value="">Walk-in customer (no name)</option>
+            <select
+              aria-label="Customer"
+              value={customerId}
+              onChange={(e) => {
+                setCustomerId(e.target.value);
+                if (e.target.value) setShowCustomerBox(false);
+              }}
+            >
+              <option value="">Walk-in customer{customerDraft.name.trim() ? `: ${customerDraft.name.trim()}` : ''}</option>
               {customers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}{c.balance > 0 ? ` (Due: ${money(c.balance, currency)})` : ''}
                 </option>
               ))}
             </select>
-            <button type="button" onClick={() => setShowQuickCustomer((v) => !v)}>+ Walk-in name</button>
+            <button
+              type="button"
+              onClick={() => {
+                if (customerId) {
+                  setCustomerId('');
+                  setShowCustomerBox(true);
+                } else {
+                  setShowCustomerBox((v) => !v);
+                }
+              }}
+            >
+              {customerId ? '+ New' : showCustomerBox ? 'Done' : '+ Name / New'}
+            </button>
           </div>
 
-          {!customerId && <div className="walkin-fields"><input placeholder="Walk-in name (optional)" value={walkIn.name} onChange={(e) => setWalkIn({ ...walkIn, name: e.target.value })} /><input placeholder="Phone (optional)" value={walkIn.phone} onChange={(e) => setWalkIn({ ...walkIn, phone: e.target.value })} /></div>}
-
-          {showQuickCustomer && (
-            <form className="quick-customer-form" onSubmit={addQuickCustomer}>
-              <input required placeholder="Walk-in customer name" value={newCustomer.name} onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })} />
-              <input placeholder="Phone (optional)" value={newCustomer.phone} onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })} />
-              <button type="submit" className="green" disabled={busy}>Save</button>
-            </form>
+          {!customerId && (showCustomerBox || method === 'Credit') && (
+            <div className="walkin-panel">
+              <div className="walkin-fields">
+                <input
+                  placeholder={method === 'Credit' ? 'Customer name (required for credit)' : 'Customer name (for slip or save)'}
+                  value={customerDraft.name}
+                  onChange={(e) => setCustomerDraft({ ...customerDraft, name: e.target.value })}
+                />
+                <input
+                  placeholder="Phone (optional)"
+                  value={customerDraft.phone}
+                  onChange={(e) => setCustomerDraft({ ...customerDraft, phone: e.target.value })}
+                />
+              </div>
+              <div className="walkin-actions">
+                <label className="check-label" style={{ fontSize: 11, color: '#45546d', fontWeight: 700 }}>
+                  <input
+                    type="checkbox"
+                    checked={method === 'Credit' || saveToKhata}
+                    disabled={method === 'Credit'}
+                    onChange={(e) => setSaveToKhata(e.target.checked)}
+                  />
+                  <span>{method === 'Credit' ? 'Saves to Customers (Khata) for credit' : 'Save to Customers (Khata)'}</span>
+                </label>
+                {(saveToKhata || method === 'Credit') && customerDraft.name.trim() && (
+                  <button type="button" className="mini-btn" disabled={busy} onClick={saveCustomerDraft}>
+                    Save now
+                  </button>
+                )}
+              </div>
+            </div>
           )}
 
           <div className="discount-row">

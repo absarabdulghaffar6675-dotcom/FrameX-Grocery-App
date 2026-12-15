@@ -5,7 +5,8 @@ import path from 'node:path';
 import { allocateBatchesFefo, computeCartTotals } from '../lib/pos-math.ts';
 import { buildCsv, buildExcelWorkbookXml, escapeCsvCell } from '../lib/export.ts';
 import { buildEscPosReceiptBytes } from '../lib/printer.ts';
-import { generateEan13Barcode, isValidEan13 } from '../lib/barcode.ts';
+import { encodeBarcodeRuns, generateEan13Barcode, isValidEan13 } from '../lib/barcode.ts';
+import { summarizeSalesWithReturns } from '../lib/sales-summary.ts';
 
 const root = process.cwd();
 
@@ -37,12 +38,51 @@ describe('POS billing math', () => {
     assert.equal(res.total, 0);
   });
 
-  it('generates valid unique EAN-13 barcodes', () => {
+  it('generates valid unique EAN-13 barcodes and encodes scannable SVG runs', () => {
     const first = generateEan13Barcode();
     const second = generateEan13Barcode([first]);
     assert.equal(isValidEan13(first), true);
     assert.equal(isValidEan13(second), true);
     assert.notEqual(first, second);
+
+    const ean = encodeBarcodeRuns('8961014018233');
+    assert.equal(ean.format, 'EAN-13');
+    assert.equal(ean.totalWidth, 115); // 95 EAN-13 modules + 20 quiet zone
+    assert.ok(ean.bars.length > 20);
+
+    const sku = encodeBarcodeRuns('SKU-1042');
+    assert.equal(sku.format, 'CODE-128');
+    assert.ok(sku.totalWidth > 50);
+    assert.ok(sku.bars.length > 10);
+  });
+
+  it('deducts full and partial returns from sales, profit, items, and order count', () => {
+    const summary = summarizeSalesWithReturns(
+      [
+        {
+          id: 's1', receipt_number: 'FX-000001', subtotal: 500, discount: 0, tax: 0, total: 500, profit: 100, item_count: 2,
+          payment_method: 'Cash', customer_id: null, credit_amount: 0, paid_amount: 500, returned_amount: 500, status: 'returned', created_at: '2026-12-15T00:00:00Z',
+        },
+        {
+          id: 's2', receipt_number: 'FX-000002', subtotal: 400, discount: 0, tax: 0, total: 400, profit: 80, item_count: 4,
+          payment_method: 'Cash', customer_id: null, credit_amount: 0, paid_amount: 400, returned_amount: 100, status: 'partial_return', created_at: '2026-12-15T01:00:00Z',
+        },
+        {
+          id: 's3', receipt_number: 'FX-000003', subtotal: 200, discount: 0, tax: 0, total: 200, profit: 50, item_count: 1,
+          payment_method: 'Card', customer_id: null, credit_amount: 0, paid_amount: 200, returned_amount: 0, status: 'completed', created_at: '2026-12-15T02:00:00Z',
+        },
+      ],
+      [
+        { sale_id: 's2', product_name: 'Sugar', quantity: 1, line_refund: 100, returned_profit: 20 },
+      ],
+    );
+    assert.equal(summary.activeBills, 2); // s1 (full return) is deducted
+    assert.equal(summary.returnedOrders, 1);
+    assert.equal(summary.partialReturnedOrders, 1);
+    assert.equal(summary.netSales, 500); // 300 + 200
+    assert.equal(summary.totalReturns, 600); // 500 + 100
+    assert.equal(summary.netProfit, 110); // (80 - 20) + 50
+    assert.equal(summary.netItems, 4); // (4 - 1) + 1
   });
 });
 

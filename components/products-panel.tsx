@@ -215,29 +215,33 @@ export function ProductsPanel({
         <div className={styles.tableHeader}>
           <b>Product</b><b>Category</b><b>Price</b><b>Stock & expiry</b><b />
         </div>
+        <div className={styles.listScroll}>
         {visible.length ? visible.map((product) => (
           <div className={styles.row} key={product.id}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              {product.image_url && <img src={product.image_url} alt={product.name} className={styles.thumb} />}
-              <span>
+            <span className={styles.prodMain}>
+              {product.image_url
+                ? <img src={product.image_url} alt={product.name} className={styles.thumb} />
+                : <span className={styles.avatar}>{product.name.slice(0, 1).toUpperCase()}</span>}
+              <span className={styles.prodText}>
                 <b>{product.name}</b>
-                <small>{product.barcode || 'No barcode'} · {product.unit}</small>
+                <small>{product.category_name || 'Uncategorised'} · {product.barcode || 'No barcode'} · {product.unit}</small>
               </span>
             </span>
-            <span>{product.category_name || 'Uncategorised'}</span>
-            <span>Rs. {product.sale_price.toLocaleString()}</span>
-            <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}>
-              <b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} remaining` : 'Sold out'}</b>
-              {(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry date</small>; const expired = product.expiry_date <= today; const expiring = product.expiry_date <= soon; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring soon' : 'Expiry'}: {product.expiry_date}</small>; })()}
+            <span className={styles.catCol}>{product.category_name || 'Uncategorised'}</span>
+            <span className={styles.priceBadge}>Rs. {product.sale_price.toLocaleString()}</span>
+            <span className={`${styles.stockMeta} ${product.stock_quantity <= product.minimum_stock ? styles.low : ''}`}>
+              <b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} left` : 'Sold out'}</b>
+              {(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date <= today; const expiring = product.expiry_date <= soon; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Exp'}: {product.expiry_date}</small>; })()}
             </span>
             <span className={styles.actions}>
-              <button type="button" onClick={() => startEdit(product)}>Edit</button>
-              <button type="button" onClick={() => { setRestockId(product.id); setRestockQty('1'); }}>Stock</button>
-               <button type="button" onClick={() => setLabelProduct(product)}>Label</button>
-              <button type="button" onClick={() => removeProduct(product.id)}>Delete</button>
+              <button type="button" className={styles.btnEdit} onClick={() => startEdit(product)}>Edit</button>
+              <button type="button" className={styles.btnStock} onClick={() => { setRestockId(product.id); setRestockQty('1'); }}>Stock</button>
+              <button type="button" className={styles.btnLabel} onClick={() => setLabelProduct(product)}>Label</button>
+              <button type="button" className={styles.btnDelete} onClick={() => removeProduct(product.id)}>Delete</button>
             </span>
           </div>
         )) : <p className={styles.empty}>No products yet. Add your first product using the form.</p>}
+        </div>
         {restockId && (
           <div className={styles.restock}>
             <label>Add or remove stock
@@ -347,35 +351,52 @@ export function InventoryPanel({
   onRestock: (id: string, qty: number) => Promise<void>;
 }) {
   const [qty, setQty] = useState<Record<string, string>>({});
+  const [query, setQuery] = useState('');
 
   const low = products.filter((product) => product.stock_quantity <= product.minimum_stock);
   const todayStr = new Date().toISOString().slice(0, 10);
   const inThirtyDays = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
   const soldByProduct = movements.reduce<Record<string, number>>((total, movement) => {
-    if (movement.reason === 'sale' && movement.quantity < 0) total[movement.product_id] = (total[movement.product_id] || 0) + Math.abs(movement.quantity);
+    if (movement.reason === 'sale' && movement.quantity < 0) {
+      total[movement.product_id] = (total[movement.product_id] || 0) + Math.abs(movement.quantity);
+    } else if (movement.reason === 'return' && movement.quantity > 0) {
+      total[movement.product_id] = Math.max(0, (total[movement.product_id] || 0) - movement.quantity);
+    }
     return total;
   }, {});
+  const visible = useMemo(
+    () => products.filter((product) => `${product.name} ${product.barcode ?? ''} ${product.category_name ?? ''}`.toLowerCase().includes(query.toLowerCase())),
+    [products, query],
+  );
   return (
     <div className={styles.inventoryWrap}>
       <div>
         <section className={styles.card}>
           <div className={styles.toolbar}>
             <div><p className="eyebrow">LIVE INVENTORY</p><p className={styles.note}>{low.length} product{low.length === 1 ? '' : 's'} at or below minimum stock.</p></div>
+            <input className={styles.search} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search inventory by name, barcode or category…" />
           </div>
           <div className={`${styles.tableHeader} ${styles.inventoryHeader}`}>
-            <b>Product</b><b>Stock status</b><b>Expiry</b><b>Adjust stock</b>
+            <b>Product</b><b>Stock & sold</b><b>Expiry</b><b>Adjust stock</b>
           </div>
-          {products.map((product) => (
+          <div className={styles.listScroll}>
+          {visible.map((product) => (
             <div className={`${styles.row} ${styles.inventoryRow}`} key={product.id}>
-              <span>
-                <b>{product.name}</b>
-                <small>{product.category_name || 'Uncategorised'} · {product.unit}</small>
+              <span className={styles.prodMain}>
+                {product.image_url
+                  ? <img src={product.image_url} alt={product.name} className={styles.thumb} />
+                  : <span className={styles.avatar}>{product.name.slice(0, 1).toUpperCase()}</span>}
+                <span className={styles.prodText}>
+                  <b>{product.name}</b>
+                  <small>{product.category_name || 'Uncategorised'} · {product.unit} · Rs. {product.sale_price.toLocaleString()}</small>
+                </span>
               </span>
-              <span className={product.stock_quantity <= product.minimum_stock ? styles.low : ''}>
-                <b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} remaining` : 'Sold out'}</b>
-                <small>Sold: {soldByProduct[product.id] || 0} {product.unit}{product.minimum_stock ? ` · Min ${product.minimum_stock}` : ''}</small>
+              <span className={`${styles.stockMeta} ${product.stock_quantity <= product.minimum_stock ? styles.low : ''}`}>
+                <b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} left` : 'Sold out'}</b>
+                <small className={styles.soldPill}>Sold: {soldByProduct[product.id] || 0} {product.unit}</small>
+                {product.minimum_stock > 0 && <small className={styles.noExpiry}>Min {product.minimum_stock}</small>}
               </span>
-              <span>{(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date <= todayStr; const expiring = product.expiry_date <= inThirtyDays; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring soon' : 'Good'} · {product.expiry_date}</small>; })()}</span>
+              <span className={styles.expiryCol}>{(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date <= todayStr; const expiring = product.expiry_date <= inThirtyDays; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Good'} · {product.expiry_date}</small>; })()}</span>
               <span className={styles.adjustControl}>
                 <input
                   className={styles.qty}
@@ -384,11 +405,12 @@ export function InventoryPanel({
                   value={qty[product.id] ?? '1'}
                   onChange={(event) => setQty({ ...qty, [product.id]: event.target.value })}
                 />
-                <button type="button" onClick={() => onRestock(product.id, Number(qty[product.id] ?? '1'))}>Apply</button>
+                <button type="button" onClick={() => onRestock(product.id, Number(qty[product.id] ?? '1'))}>+ Restock</button>
               </span>
             </div>
           ))}
-          {!products.length && <p className={styles.empty}>Add products first, then restock from this list.</p>}
+          {!visible.length && <p className={styles.empty}>No matching inventory items.</p>}
+          </div>
         </section>
       </div>
     </div>

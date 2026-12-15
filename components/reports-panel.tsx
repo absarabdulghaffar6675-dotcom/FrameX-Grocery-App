@@ -3,7 +3,8 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, RotateCcw, ReceiptText, Trash2, X } from 'lucide-react';
 import { buildCsv, buildExcelWorkbookXml, downloadTextFile } from '../lib/export';
 import { daysAgo, money, todayIsoDate } from '../lib/format';
-import { loadExpenses, loadSaleItems, loadSales } from '../lib/shop';
+import { loadExpenses, loadReturnItemsForSales, loadSaleItems, loadSales } from '../lib/shop';
+import { summarizeSalesWithReturns, type ReturnItemSummary } from '../lib/sales-summary';
 import { supabase } from '../lib/supabase/client';
 import type { ReceiptPayload } from '../lib/printer';
 import type { Customer, Expense, Product, Sale, SaleItem, ShopContext } from '../lib/types';
@@ -23,10 +24,12 @@ export function ReportsPanel({
   onEditSale: (sale: Sale) => void;
   onRefreshShop: () => Promise<void> | void;
 }) {
-  const [range, setRange] = useState<'today' | '7d' | '30d' | 'custom'>('7d');
+  const [range, setRange] = useState<'today' | 'day' | '7d' | '30d' | 'custom'>('today');
+  const [selectedDay, setSelectedDay] = useState(() => todayIsoDate());
   const [fromDate, setFromDate] = useState(() => daysAgo(6).toISOString().slice(0, 10));
   const [toDate, setToDate] = useState(() => todayIsoDate());
   const [sales, setSales] = useState<Sale[]>([]);
+  const [returnItemRows, setReturnItemRows] = useState<ReturnItemSummary[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [billSearch, setBillSearch] = useState('');
   const [expenseForm, setExpenseForm] = useState({ title: '', category: 'Utilities', amount: '', date: todayIsoDate(), note: '' });
@@ -41,10 +44,11 @@ export function ReportsPanel({
   const effectiveRange = useMemo(() => {
     const today = todayIsoDate();
     if (range === 'today') return { from: today, to: today };
+    if (range === 'day') return { from: selectedDay, to: selectedDay };
     if (range === '7d') return { from: daysAgo(6).toISOString().slice(0, 10), to: today };
     if (range === '30d') return { from: daysAgo(29).toISOString().slice(0, 10), to: today };
     return { from: fromDate, to: toDate };
-  }, [range, fromDate, toDate]);
+  }, [range, selectedDay, fromDate, toDate]);
 
   const load = useCallback(async () => {
     const fromIso = new Date(`${effectiveRange.from}T00:00:00`).toISOString();
@@ -55,23 +59,24 @@ export function ReportsPanel({
     ]);
     setSales(nextSales);
     setExpenses(nextExpenses);
+    setReturnItemRows(await loadReturnItemsForSales(nextSales.map((s) => s.id)));
   }, [effectiveRange]);
 
   useEffect(() => { load(); }, [load]);
 
   const summary = useMemo(() => {
-    const grossSales = sales.reduce((s, row) => s + row.total, 0);
-    const totalReturns = sales.reduce((s, row) => s + row.returned_amount, 0);
-    const netSales = grossSales - totalReturns;
-    const grossProfit = sales.reduce((s, row) => s + row.profit, 0);
+    const stats = summarizeSalesWithReturns(sales, returnItemRows);
     const totalExpenses = expenses.reduce((s, row) => s + row.amount, 0);
-    const netProfit = grossProfit - totalExpenses - totalReturns;
+    const netProfit = Math.round((stats.netProfit - totalExpenses) * 100) / 100;
     const byMethod = new Map<string, number>();
     for (const s of sales) {
-      byMethod.set(s.payment_method, (byMethod.get(s.payment_method) ?? 0) + (s.total - s.returned_amount));
+      const net = Math.max(0, s.total - s.returned_amount);
+      if (net > 0 || s.status !== 'returned') {
+        byMethod.set(s.payment_method, (byMethod.get(s.payment_method) ?? 0) + net);
+      }
     }
-    return { grossSales, totalReturns, netSales, grossProfit, totalExpenses, netProfit, byMethod };
-  }, [sales, expenses]);
+    return { ...stats, totalExpenses, netProfit, byMethod };
+  }, [sales, returnItemRows, expenses]);
 
   const filteredSales = useMemo(() => {
     const needle = billSearch.trim().toLowerCase();
@@ -230,11 +235,14 @@ export function ReportsPanel({
     <div style={{ display: 'grid', gap: 18 }}>
       <div className="report-toolbar">
         <div className="range-pills">
-          {(['today', '7d', '30d', 'custom'] as const).map((r) => (
+          {(['today', 'day', '7d', '30d', 'custom'] as const).map((r) => (
             <button key={r} type="button" className={range === r ? 'chosen' : ''} onClick={() => setRange(r)}>
-              {r === 'today' ? 'Today' : r === '7d' ? 'Last 7 days' : r === '30d' ? 'Last 30 days' : 'Custom'}
+              {r === 'today' ? 'Today' : r === 'day' ? 'Selected day' : r === '7d' ? 'Last 7 days' : r === '30d' ? 'Last 30 days' : 'Custom'}
             </button>
           ))}
+          {range === 'day' && (
+            <input type="date" aria-label="Selected day" value={selectedDay} onChange={(e) => setSelectedDay(e.target.value)} />
+          )}
           {range === 'custom' && (
             <>
               <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
@@ -251,10 +259,11 @@ export function ReportsPanel({
       {message && <p className="pos-message">{message}</p>}
 
       <div className="stats">
-        <section className="stat"><span>₨</span><div><small>Net sales</small><b>{money(summary.netSales, shop.currency)}</b><em>{sales.length} bills</em></div></section>
-        <section className="stat"><span>◈</span><div><small>Gross profit</small><b>{money(summary.grossProfit, shop.currency)}</b><em>Before expenses</em></div></section>
+        <section className="stat"><span>₨</span><div><small>Net sales</small><b>{money(summary.netSales, shop.currency)}</b><em>{summary.activeBills} active orders</em></div></section>
+        <section className="stat"><span>◈</span><div><small>Gross profit</small><b>{money(summary.netProfit + summary.totalExpenses, shop.currency)}</b><em>Net after returns</em></div></section>
+        <section className="stat stat-return"><span>↺</span><div><small>Returns</small><b>{money(summary.totalReturns, shop.currency)}</b><em>{summary.returnedOrders} full · {summary.partialReturnedOrders} partial</em></div></section>
         <section className="stat"><span>⇣</span><div><small>Shop expenses</small><b>{money(summary.totalExpenses, shop.currency)}</b><em>{expenses.length} entries</em></div></section>
-        <section className="stat"><span>✓</span><div><small>Net profit</small><b>{money(summary.netProfit, shop.currency)}</b><em>Returns: {money(summary.totalReturns, shop.currency)}</em></div></section>
+        <section className="stat"><span>✓</span><div><small>Net profit</small><b>{money(summary.netProfit, shop.currency)}</b><em>After expenses & returns</em></div></section>
       </div>
 
       <div className="panel-split">
@@ -268,6 +277,7 @@ export function ReportsPanel({
               <span key={m} className="method-pill">{m}: <b>{money(amt, shop.currency)}</b></span>
             ))}
           </div>
+          <div className="report-bills-scroll">
           {filteredSales.length ? filteredSales.map((s) => (
             <div key={s.id} className="report-bill">
               <div>
@@ -283,7 +293,8 @@ export function ReportsPanel({
                 )}
               </div>
             </div>
-          )) : <p className="empty-copy">No bills found in this date range.</p>}
+          )) : <p className="empty-copy">No bills found for {effectiveRange.from === effectiveRange.to ? effectiveRange.from : 'this date range'}.</p>}
+          </div>
         </section>
 
         <section className="table-card">
@@ -309,6 +320,7 @@ export function ReportsPanel({
             </div>
             <button type="submit" className="green" disabled={busy}>Add expense</button>
           </form>
+          <div className="report-bills-scroll" style={{ maxHeight: 260 }}>
           {expenses.length ? expenses.map((ex) => (
             <div key={ex.id} className="report-bill">
               <div>
@@ -319,6 +331,7 @@ export function ReportsPanel({
               <button type="button" onClick={() => deleteExpense(ex.id)} style={{ color: '#c84545' }}><Trash2 size={15} /></button>
             </div>
           )) : <p className="empty-copy">No expenses recorded in this period.</p>}
+          </div>
         </section>
       </div>
 

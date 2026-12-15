@@ -32,9 +32,17 @@ export function DashboardPanel({
     <>
       <div className="stats">
         <Stat icon="₨" label="Today’s sales" value={money(data.todaySales, currency)} change={change} />
-        <Stat icon="◈" label="Today’s profit" value={money(data.todayProfit, currency)} change="Live from completed bills" />
-        <Stat icon="▣" label="Bills completed" value={String(data.todayBills)} change={`${data.todayBills} today`} />
-        <Stat icon="⌁" label="Items sold" value={String(data.todayItems)} change="From today’s receipts" />
+        <Stat icon="◈" label="Today’s profit" value={money(data.todayProfit, currency)} change="Net after returns" />
+        <Stat icon="▣" label="Orders completed" value={String(data.todayBills)} change={`${data.todayBills} active today`} />
+        <Stat icon="⌁" label="Items sold" value={String(data.todayItems)} change="Net items today" />
+        <Stat
+          icon="↺"
+          label="Returns today"
+          value={money(data.todayReturns, currency)}
+          change={data.todayReturnedBills || data.todayPartialReturns
+            ? `${data.todayReturnedBills} full · ${data.todayPartialReturns} partial`
+            : 'No returns today'}
+        />
       </div>
       <div className="dash-grid">
         <section className="chart-card">
@@ -77,13 +85,19 @@ export function DashboardPanel({
           )) : <p className="empty-copy">No sales in the last 7 days yet.</p>}
         </section>
         <section className="table-card">
-          <div className="card-title"><div><b>Today&apos;s receipts</b><small>Swipe to view every bill · tap to open</small></div></div>
+          <div className="card-title"><div><b>Today&apos;s receipts</b><small>Scroll vertically to view every bill · tap to open</small></div></div>
           {data.recentBills.length ? <div className="bill-slider">{data.recentBills.map((bill) => (
             <button type="button" className="bill bill-btn" key={bill.id} onClick={() => onOpenBill?.(bill)}>
               <span className="receipt">▤</span>
-              <span><b>#{bill.receipt_number}</b><small>{new Date(bill.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small></span>
+              <span>
+                <b>#{bill.receipt_number}</b>
+                <small>
+                  {new Date(bill.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {bill.status !== 'completed' ? ` · ${bill.status === 'returned' ? 'Returned' : 'Partial return'}` : ''}
+                </small>
+              </span>
               <em>{bill.payment_method}</em>
-              <b>{money(bill.total, currency)}</b>
+              <b>{money(Math.max(0, bill.total - bill.returned_amount), currency)}</b>
             </button>
           ))}</div> : <p className="empty-copy">Today&apos;s completed bills will show here.</p>}
         </section>

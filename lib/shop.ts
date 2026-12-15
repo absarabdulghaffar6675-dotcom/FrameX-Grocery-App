@@ -1,6 +1,7 @@
 import { supabase } from './supabase/client';
 import { categoryName, daysAgo, daysFromNow, productTone, startOfDay } from './format';
 import { loadOfflineSnapshot } from './offline-queue';
+import { summarizeSalesWithReturns, type ReturnItemSummary } from './sales-summary';
 import type {
   Category,
   Customer,
@@ -154,7 +155,7 @@ export async function loadBatches(): Promise<ProductBatch[]> {
   });
 }
 
-export async function loadStockMovements(limit = 50): Promise<StockMovement[]> {
+export async function loadStockMovements(limit = 1000): Promise<StockMovement[]> {
   if (!supabase) return [];
   const { data, error } = await supabase
     .from('stock_movements')
@@ -284,6 +285,41 @@ export async function loadSaleItems(saleId: string): Promise<SaleItem[]> {
   }));
 }
 
+export async function loadReturnItemsForSales(saleIds: string[]): Promise<ReturnItemSummary[]> {
+  if (!supabase || !saleIds.length) return [];
+  const { data, error } = await supabase
+    .from('sale_returns')
+    .select('sale_id,sale_return_items(product_name,quantity,line_refund,sale_items(unit_price,purchase_price))')
+    .in('sale_id', saleIds);
+  if (error) return [];
+
+  const rows: ReturnItemSummary[] = [];
+  for (const ret of data ?? []) {
+    const itemsRaw = (ret as { sale_id: string; sale_return_items?: unknown }).sale_return_items;
+    const itemsList = Array.isArray(itemsRaw) ? itemsRaw : [];
+    for (const item of itemsList) {
+      const typed = item as {
+        product_name?: string;
+        quantity?: number;
+        line_refund?: number;
+        sale_items?: { unit_price?: number; purchase_price?: number } | { unit_price?: number; purchase_price?: number }[] | null;
+      };
+      const qty = Number(typed.quantity || 0);
+      const saleItem = Array.isArray(typed.sale_items) ? typed.sale_items[0] : typed.sale_items;
+      const unitPrice = Number(saleItem?.unit_price ?? 0);
+      const purchasePrice = Number(saleItem?.purchase_price ?? 0);
+      rows.push({
+        sale_id: (ret as { sale_id: string }).sale_id,
+        product_name: typed.product_name,
+        quantity: qty,
+        line_refund: Number(typed.line_refund || 0),
+        returned_profit: (unitPrice - purchasePrice) * qty,
+      });
+    }
+  }
+  return rows;
+}
+
 export async function loadDashboard(products: Product[]): Promise<DashboardData> {
   if (!supabase) {
     return emptyDashboard(products);
@@ -316,20 +352,26 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
     status: (s.status || 'completed') as Sale['status'],
   })) as Sale[];
 
+  const saleIds = sales.map((sale) => sale.id);
+  const returnItems = await loadReturnItemsForSales(saleIds);
+
   const todayIso = today.toISOString();
   const yesterdayIso = yesterday.toISOString();
   const todays = sales.filter((sale) => sale.created_at >= todayIso);
   const yesterdays = sales.filter((sale) => sale.created_at >= yesterdayIso && sale.created_at < todayIso);
+  const todaySummary = summarizeSalesWithReturns(todays, returnItems);
+  const yesterdaySummary = summarizeSalesWithReturns(yesterdays, returnItems);
+  const weekSummary = summarizeSalesWithReturns(sales, returnItems);
+
   const weekBars = Array.from({ length: 7 }, (_, index) => {
     const day = daysAgo(6 - index);
     const next = new Date(day);
     next.setDate(day.getDate() + 1);
     return sales
       .filter((sale) => sale.created_at >= day.toISOString() && sale.created_at < next.toISOString())
-      .reduce((sumVal, sale) => sumVal + Number(sale.total) - Number(sale.returned_amount || 0), 0);
+      .reduce((sumVal, sale) => sumVal + Math.max(0, Number(sale.total) - Number(sale.returned_amount || 0)), 0);
   });
 
-  const saleIds = sales.map((sale) => sale.id);
   const ranked = new Map<string, { sold: number; revenue: number }>();
   if (saleIds.length) {
     const { data: weekItems } = await supabase
@@ -342,8 +384,16 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
       current.revenue += Number(item.line_total);
       ranked.set(item.product_name, current);
     }
+    for (const ret of returnItems) {
+      if (!ret.product_name) continue;
+      const current = ranked.get(ret.product_name);
+      if (!current) continue;
+      current.sold = Math.max(0, current.sold - ret.quantity);
+      current.revenue = Math.max(0, current.revenue - ret.line_refund);
+    }
   }
   const topProducts = [...ranked.entries()]
+    .filter(([, value]) => value.sold > 0)
     .sort((a, b) => b[1].sold - a[1].sold)
     .slice(0, 4)
     .map(([name, value]) => ({ name, ...value }));
@@ -374,12 +424,15 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
   });
 
   return {
-    todaySales: sum(todays, 'total') - sum(todays, 'returned_amount'),
-    todayProfit: sum(todays, 'profit'),
-    todayBills: todays.length,
-    todayItems: sum(todays, 'item_count'),
-    yesterdaySales: sum(yesterdays, 'total') - sum(yesterdays, 'returned_amount'),
-    weekSales: sum(sales, 'total') - sum(sales, 'returned_amount'),
+    todaySales: todaySummary.netSales,
+    todayProfit: todaySummary.netProfit,
+    todayBills: todaySummary.activeBills,
+    todayItems: todaySummary.netItems,
+    todayReturns: todaySummary.totalReturns,
+    todayReturnedBills: todaySummary.returnedOrders,
+    todayPartialReturns: todaySummary.partialReturnedOrders,
+    yesterdaySales: yesterdaySummary.netSales,
+    weekSales: weekSummary.netSales,
     weekBars,
     lowStock: products.filter((product) => product.stock_quantity <= product.minimum_stock),
     expiringBatches,
@@ -389,16 +442,15 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
   };
 }
 
-function sum(rows: Sale[], key: 'total' | 'profit' | 'item_count' | 'returned_amount') {
-  return rows.reduce((total, row) => total + Number(row[key] || 0), 0);
-}
-
 function emptyDashboard(products: Product[]): DashboardData {
   return {
     todaySales: 0,
     todayProfit: 0,
     todayBills: 0,
     todayItems: 0,
+    todayReturns: 0,
+    todayReturnedBills: 0,
+    todayPartialReturns: 0,
     yesterdaySales: 0,
     weekSales: 0,
     weekBars: [0, 0, 0, 0, 0, 0, 0],
