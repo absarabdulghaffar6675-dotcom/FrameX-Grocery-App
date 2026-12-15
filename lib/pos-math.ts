@@ -31,6 +31,18 @@ export function computeCartTotals(
   return { subtotal, discount, tax, total, profit, itemCount };
 }
 
+export function computeCashChange(payableAmount: number, cashGivenInput: number) {
+  const due = Math.max(0, roundMoney(payableAmount));
+  const given = Math.max(0, roundMoney(cashGivenInput));
+  if (given <= 0) {
+    return { cashGiven: 0, changeDue: 0, shortBy: 0 };
+  }
+  if (given >= due) {
+    return { cashGiven: given, changeDue: roundMoney(given - due), shortBy: 0 };
+  }
+  return { cashGiven: given, changeDue: 0, shortBy: roundMoney(due - given) };
+}
+
 /**
  * Pure FEFO (First-Expired, First-Out) preview allocator matching the PostgreSQL
  * `deduct_product_batches_fefo` ordering (`expiry_date asc nulls last, received_at asc`).

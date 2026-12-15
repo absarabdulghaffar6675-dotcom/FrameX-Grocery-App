@@ -1,17 +1,16 @@
 'use client';
-import { ChangeEvent, useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, CheckCircle2, ImagePlus, PlusCircle } from 'lucide-react';
-import { createGroceryBarcodeReader, NATIVE_BARCODE_FORMATS, playScanBeep } from '../lib/barcode-reader';
-
-type BarcodeDetectorLike = {
-  detect: (source: HTMLVideoElement) => Promise<{ rawValue?: string }[]>;
-};
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { Camera, CameraOff, CheckCircle2, Focus, Flashlight, ImagePlus, PlusCircle } from 'lucide-react';
+import { playScanBeep } from '../lib/barcode-reader';
+import { decodeBarcodeImageWithRetry, useBarcodeCamera } from '../lib/use-barcode-camera';
 
 export type InlineScanOutcome = {
   ok: boolean;
   label: string;
   unknownCode?: string;
 };
+
+const ZOOM_LEVELS = [1, 2, 3] as const;
 
 export function InlineBarcodeScanner({
   onScan,
@@ -20,20 +19,17 @@ export function InlineBarcodeScanner({
   onScan: (barcode: string) => InlineScanOutcome;
   onQuickAddBarcode?: (code: string) => void;
 }) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const onScanRef = useRef(onScan);
 
   const [enabled, setEnabled] = useState(true);
-  const [cameraActive, setCameraActive] = useState(false);
-  const [cameraError, setCameraError] = useState('');
   const [lastResult, setLastResult] = useState<InlineScanOutcome | null>(null);
 
   useEffect(() => {
     onScanRef.current = onScan;
   }, [onScan]);
 
-  function handleDecoded(rawCode: string) {
+  const handleDecoded = useCallback((rawCode: string) => {
     const code = rawCode.trim();
     if (!code) return;
     const now = Date.now();
@@ -43,99 +39,22 @@ export function InlineBarcodeScanner({
     const res = onScanRef.current(code);
     setLastResult(res);
     if (res.ok) playScanBeep();
-  }
+  }, []);
 
-  useEffect(() => {
-    if (!enabled) {
-      setCameraActive(false);
-      return;
-    }
-
-    let stopped = false;
-    let stream: MediaStream | null = null;
-    let timerId = 0;
-    let zxingControls: { stop: () => void } | null = null;
-
-    const DetectorCtor = (window as unknown as {
-      BarcodeDetector?: new (opts: { formats: string[] }) => BarcodeDetectorLike;
-    }).BarcodeDetector;
-
-    async function startCamera() {
-      setCameraError('');
-      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Live camera requires HTTPS or localhost. Use "Scan photo" on mobile HTTP.');
-        return;
-      }
-
-      const constraints: MediaStreamConstraints = {
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-        },
-        audio: false,
-      };
-
-      try {
-        if (DetectorCtor) {
-          stream = await navigator.mediaDevices.getUserMedia(constraints);
-          if (stopped) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            await videoRef.current.play();
-            setCameraActive(true);
-          }
-
-          const detector = new DetectorCtor({ formats: NATIVE_BARCODE_FORMATS });
-          const tick = async () => {
-            if (stopped) return;
-            if (videoRef.current && videoRef.current.readyState >= 2) {
-              try {
-                const hits = await detector.detect(videoRef.current);
-                const code = hits[0]?.rawValue?.trim();
-                if (code) handleDecoded(code);
-              } catch {
-                // Ignore frame errors
-              }
-            }
-            timerId = window.setTimeout(tick, 160);
-          };
-          timerId = window.setTimeout(tick, 200);
-        } else {
-          const reader = createGroceryBarcodeReader();
-          if (!videoRef.current) return;
-          const controls = await reader.decodeFromConstraints(
-            constraints,
-            videoRef.current,
-            (result) => {
-              if (stopped || !result) return;
-              handleDecoded(result.getText());
-            },
-          );
-          if (stopped) {
-            controls.stop();
-            return;
-          }
-          zxingControls = controls;
-          setCameraActive(true);
-        }
-      } catch (err) {
-        setCameraError(err instanceof Error ? err.message : 'Camera permission was denied.');
-      }
-    }
-
-    startCamera();
-
-    return () => {
-      stopped = true;
-      window.clearTimeout(timerId);
-      zxingControls?.stop();
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-  }, [enabled]);
+  const {
+    videoRef,
+    cameraActive,
+    cameraError,
+    zoom,
+    cssVideoScale,
+    torchSupported,
+    torchOn,
+    focusSupported,
+    refocusing,
+    applyCameraZoom,
+    toggleTorch,
+    triggerRefocus,
+  } = useBarcodeCamera({ enabled, onDecoded: handleDecoded });
 
   async function scanPhotoFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -143,14 +62,13 @@ export function InlineBarcodeScanner({
     if (!file) return;
     const url = URL.createObjectURL(file);
     try {
-      const reader = createGroceryBarcodeReader();
-      const result = await reader.decodeFromImageUrl(url);
+      const code = await decodeBarcodeImageWithRetry(url);
       lastScanRef.current = { code: '', at: 0 };
-      handleDecoded(result.getText());
+      handleDecoded(code);
     } catch {
       setLastResult({
         ok: false,
-        label: 'Could not read barcode from photo. Try holding the barcode straight and clear.',
+        label: 'Could not read barcode from photo. Hold 15cm back in good light.',
       });
     } finally {
       URL.revokeObjectURL(url);
@@ -159,12 +77,19 @@ export function InlineBarcodeScanner({
 
   return (
     <div className="inline-scanner">
-      <div className="inline-scanner-view">
+      <div
+        className={`inline-scanner-view ${refocusing ? 'is-refocusing' : ''}`}
+        onClick={() => { if (cameraActive && enabled) triggerRefocus(); }}
+        title={cameraActive ? 'Tap to refocus camera' : undefined}
+      >
         <video
           ref={videoRef}
           playsInline
           muted
-          style={{ display: cameraActive && enabled ? 'block' : 'none' }}
+          style={{
+            display: cameraActive && enabled ? 'block' : 'none',
+            transform: cssVideoScale > 1 ? `scale(${cssVideoScale})` : undefined,
+          }}
         />
         {(!cameraActive || !enabled) && (
           <div className="inline-scanner-placeholder">
@@ -173,6 +98,20 @@ export function InlineBarcodeScanner({
           </div>
         )}
         {cameraActive && enabled && <div className="scan-laser" />}
+        {cameraActive && enabled && (
+          <div className="zoom-badge" onClick={(e) => e.stopPropagation()}>
+            {ZOOM_LEVELS.map((z) => (
+              <button
+                key={z}
+                type="button"
+                className={zoom === z ? 'active' : ''}
+                onClick={() => applyCameraZoom(z)}
+              >
+                {z}x
+              </button>
+            ))}
+          </div>
+        )}
         <span className="corner tl" /><span className="corner tr" /><span className="corner bl" /><span className="corner br" />
       </div>
 
@@ -180,9 +119,28 @@ export function InlineBarcodeScanner({
         <div className="inline-scanner-head">
           <div>
             <b>Live camera scanner</b>
-            <small>{cameraActive && enabled ? 'Point at any EAN-13 / product barcode to add' : 'Continuous scan ready'}</small>
+            <small>
+              {cameraActive && enabled
+                ? 'Small barcode? Hold ~15cm away, use 2x/3x zoom & tap video to refocus'
+                : 'Continuous scan ready'}
+            </small>
           </div>
           <div className="inline-scanner-actions">
+            {cameraActive && enabled && focusSupported && (
+              <button type="button" className="bt-btn" onClick={triggerRefocus} title="Refocus camera">
+                <Focus size={14} /> {refocusing ? 'Focusing…' : 'Focus'}
+              </button>
+            )}
+            {cameraActive && enabled && torchSupported && (
+              <button
+                type="button"
+                className={`bt-btn ${torchOn ? 'torch-on' : ''}`}
+                onClick={toggleTorch}
+                title="Toggle flashlight"
+              >
+                <Flashlight size={14} /> {torchOn ? 'Flash on' : 'Flash'}
+              </button>
+            )}
             <label className="bt-btn" style={{ cursor: 'pointer' }}>
               <ImagePlus size={14} /> Scan photo
               <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={scanPhotoFile} />

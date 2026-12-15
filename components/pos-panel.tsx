@@ -3,7 +3,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { CreditCard, Minus, PauseCircle, PlayCircle, Plus, Search, Trash2, UserRound, X } from 'lucide-react';
 import { InlineBarcodeScanner, type InlineScanOutcome } from './inline-barcode-scanner';
 import { money, productTone } from '../lib/format';
-import { computeCartTotals, type DiscountType } from '../lib/pos-math';
+import { computeCartTotals, computeCashChange, type DiscountType } from '../lib/pos-math';
 import { enqueueOfflineSale } from '../lib/offline-queue';
 import { toCartProduct } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
@@ -46,6 +46,7 @@ export function PosPanel({
   const [discountInput, setDiscountInput] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [partialCredit, setPartialCredit] = useState('');
+  const [cashGivenInput, setCashGivenInput] = useState('');
   const [showHeld, setShowHeld] = useState(false);
   const [showCustomerBox, setShowCustomerBox] = useState(false);
   const [customerDraft, setCustomerDraft] = useState({ name: '', phone: '' });
@@ -76,6 +77,14 @@ export function PosPanel({
     taxEnabled: shop?.taxEnabled ?? false,
     taxRate: shop?.taxRate ?? 0,
   }), [cart, discountType, discountInput, shop]);
+  const creditPreview = method === 'Credit'
+    ? totals.total
+    : (customerId && Number(partialCredit) > 0 ? Math.min(totals.total, Number(partialCredit)) : 0);
+  const payableNow = Math.max(0, totals.total - creditPreview);
+  const cashCalc = useMemo(
+    () => computeCashChange(payableNow, Number(cashGivenInput) || 0),
+    [payableNow, cashGivenInput],
+  );
   const cartQuantityLabel = useMemo(() => cart.map((line) => `${line.qty} ${line.unit}`).join(', '), [cart]);
 
   function storedQuantity(line: CartLine) {
@@ -397,6 +406,16 @@ export function PosPanel({
       return;
     }
 
+    const dueAtCheckout = Math.max(0, totals.total - creditAmount);
+    const checkoutCash = method === 'Cash'
+      ? computeCashChange(dueAtCheckout, Number(cashGivenInput) || 0)
+      : { cashGiven: 0, changeDue: 0, shortBy: 0 };
+
+    if (method === 'Cash' && checkoutCash.shortBy > 0) {
+      setMessage(`Cash received is short by ${money(checkoutCash.shortBy, currency)}.`);
+      return;
+    }
+
     const selectedCustomer = customers.find((c) => c.id === resolvedCustomerId);
     if (selectedCustomer) {
       resolvedCustomerName = selectedCustomer.name;
@@ -462,6 +481,7 @@ export function PosPanel({
       setAmountInputs({});
       setDiscountInput('');
       setPartialCredit('');
+      setCashGivenInput('');
       setCustomerId('');
       setCustomerDraft({ name: '', phone: '' });
       setSaveToKhata(false);
@@ -474,6 +494,8 @@ export function PosPanel({
         items: itemsSnapshot,
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
+        cashGiven: checkoutCash.cashGiven || undefined,
+        changeDue: checkoutCash.cashGiven ? checkoutCash.changeDue : undefined,
       });
       return;
     }
@@ -505,6 +527,7 @@ export function PosPanel({
     setAmountInputs({});
     setDiscountInput('');
     setPartialCredit('');
+    setCashGivenInput('');
     setCustomerId('');
     setCustomerDraft({ name: '', phone: '' });
     setSaveToKhata(false);
@@ -517,6 +540,8 @@ export function PosPanel({
       items: itemsSnapshot,
       customerName: resolvedCustomerName,
       customerPhone: resolvedCustomerPhone,
+      cashGiven: checkoutCash.cashGiven || undefined,
+      changeDue: checkoutCash.cashGiven ? checkoutCash.changeDue : undefined,
     });
   }
 
@@ -718,6 +743,37 @@ export function PosPanel({
                 onChange={(e) => setPartialCredit(e.target.value)}
                 style={{ width: 92, border: '1px solid #e3e8f0', borderRadius: 6, padding: '5px 8px', textAlign: 'right' }}
               />
+            </div>
+          )}
+
+          {method === 'Cash' && payableNow > 0 && (
+            <div className="cash-tender-box">
+              <div className="cash-tender-row">
+                <span>Client gave (Rs.)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder={String(payableNow)}
+                  value={cashGivenInput}
+                  onChange={(e) => setCashGivenInput(e.target.value)}
+                />
+              </div>
+              <div className="cash-chips">
+                <button type="button" onClick={() => setCashGivenInput(String(payableNow))}>Exact</button>
+                {[100, 500, 1000, 5000].filter((amt) => amt >= payableNow || amt === 500 || amt === 1000).slice(0, 3).map((amt) => (
+                  <button key={amt} type="button" onClick={() => setCashGivenInput(String(amt))}>{amt.toLocaleString()}</button>
+                ))}
+                {cashGivenInput && (
+                  <button type="button" onClick={() => setCashGivenInput('')}>Clear</button>
+                )}
+              </div>
+              {cashCalc.cashGiven > 0 && (
+                <div className={`cash-change-row ${cashCalc.shortBy > 0 ? 'short' : ''}`}>
+                  <span>{cashCalc.shortBy > 0 ? 'Short by' : 'Return change'}</span>
+                  <b>{money(cashCalc.shortBy > 0 ? cashCalc.shortBy : cashCalc.changeDue, currency)}</b>
+                </div>
+              )}
             </div>
           )}
 

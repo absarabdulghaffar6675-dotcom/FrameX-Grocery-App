@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { allocateBatchesFefo, computeCartTotals } from '../lib/pos-math.ts';
+import { allocateBatchesFefo, computeCartTotals, computeCashChange } from '../lib/pos-math.ts';
 import { buildCsv, buildExcelWorkbookXml, escapeCsvCell } from '../lib/export.ts';
 import { buildEscPosReceiptBytes } from '../lib/printer.ts';
 import { encodeBarcodeRuns, generateEan13Barcode, isValidEan13 } from '../lib/barcode.ts';
@@ -84,6 +84,13 @@ describe('POS billing math', () => {
     assert.equal(summary.netProfit, 110); // (80 - 20) + 50
     assert.equal(summary.netItems, 4); // (4 - 1) + 1
   });
+
+  it('computes cash tendered change back and short amounts accurately', () => {
+    assert.deepEqual(computeCashChange(250, 1000), { cashGiven: 1000, changeDue: 750, shortBy: 0 });
+    assert.deepEqual(computeCashChange(250, 250), { cashGiven: 250, changeDue: 0, shortBy: 0 });
+    assert.deepEqual(computeCashChange(250, 200), { cashGiven: 200, changeDue: 0, shortBy: 50 });
+    assert.deepEqual(computeCashChange(250, 0), { cashGiven: 0, changeDue: 0, shortBy: 0 });
+  });
 });
 
 describe('FEFO batch allocation', () => {
@@ -119,11 +126,11 @@ describe('Export & ESC/POS receipt formatting', () => {
     assert.match(xml, /FX-000001/);
   });
 
-  it('formats ESC/POS receipt bytes with init and cut commands', () => {
+  it('formats ESC/POS receipt bytes with init, ASCII sanitization, returns, and cut commands', () => {
     const bytes = buildEscPosReceiptBytes({
       shop: {
-        shopName: 'Al-Madina Mart',
-        shopAddress: 'Lahore',
+        shopName: 'Al-Madina Mart’s',
+        shopAddress: 'Lahore — Main',
         shopPhone: '03001234567',
         currency: 'PKR',
         receiptFooter: 'Come again!',
@@ -135,17 +142,25 @@ describe('Export & ESC/POS receipt formatting', () => {
         discount: 50,
         tax: 0,
         total: 450,
+        returned_amount: 100,
         payment_method: 'Cash',
         credit_amount: 0,
         paid_amount: 450,
       },
-      items: [{ name: 'Milk 1L', qty: 2, unitPrice: 250, lineTotal: 500 }],
+      items: [{ name: 'Milk 1L', qty: 1.5, unit: 'liter', rateUnit: 'L', unitPrice: 250, lineTotal: 375 }],
+      cashGiven: 1000,
+      changeDue: 650,
     });
     assert.equal(bytes[0], 0x1b);
     assert.equal(bytes[1], 0x40);
     const text = new TextDecoder().decode(bytes);
-    assert.match(text, /AL-MADINA MART/);
+    assert.match(text, /AL-MADINA MART'S/);
     assert.match(text, /FX-000012/);
+    assert.match(text, /1\.5 liter x 250\/L/);
+    assert.match(text, /Returned/);
+    assert.match(text, /Net Total/);
+    assert.match(text, /Cash Given/);
+    assert.match(text, /Change Back/);
     assert.match(text, /Come again!/);
   });
 });

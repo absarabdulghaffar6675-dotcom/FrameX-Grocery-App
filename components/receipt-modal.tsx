@@ -40,7 +40,16 @@ export function ReceiptModal({
       `*${payload.shop.shopName}*`, payload.shop.shopAddress || '', payload.shop.shopPhone ? `Ph: ${payload.shop.shopPhone}` : '',
       '────────────────', `*BILL NO:* #${payload.sale.receipt_number}`, `*DATE:* ${new Date(payload.sale.created_at).toLocaleString()}`, 'STAFF: CASHIER', `Customer: ${payload.customerName || 'Walk-in customer'}`,
       '────────────────', ...itemLines, '────────────────', `Items: ${payload.items.length}`, `Subtotal: ${money(payload.sale.subtotal, payload.shop.currency)}`,
-      payload.sale.discount > 0 ? `Discount: - ${money(payload.sale.discount, payload.shop.currency)}` : '', `*TOTAL: ${money(payload.sale.total, payload.shop.currency)}*`, `Payment: ${payload.sale.payment_method}`, '', payload.shop.receiptFooter || 'Thank you for shopping with us!',
+      payload.sale.discount > 0 ? `Discount: - ${money(payload.sale.discount, payload.shop.currency)}` : '',
+      payload.sale.tax > 0 ? `Tax: ${money(payload.sale.tax, payload.shop.currency)}` : '',
+      `*TOTAL: ${money(payload.sale.total, payload.shop.currency)}*`,
+      (payload.sale.returned_amount ?? 0) > 0 ? `Returned: - ${money(payload.sale.returned_amount ?? 0, payload.shop.currency)}` : '',
+      (payload.sale.returned_amount ?? 0) > 0 ? `*NET TOTAL: ${money(Math.max(0, payload.sale.total - (payload.sale.returned_amount ?? 0)), payload.shop.currency)}*` : '',
+      `Payment: ${payload.sale.payment_method}`,
+      (payload.cashGiven ?? 0) > 0 ? `Cash Given: ${money(payload.cashGiven!, payload.shop.currency)}` : '',
+      (payload.cashGiven ?? 0) > 0 ? `Change Back: ${money(payload.changeDue ?? 0, payload.shop.currency)}` : '',
+      payload.sale.credit_amount > 0 ? `Credit (Khata): ${money(payload.sale.credit_amount, payload.shop.currency)}` : '',
+      '', payload.shop.receiptFooter || 'Thank you for shopping with us!',
     ].filter(Boolean).join('\n');
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(lines)}`, '_blank', 'noopener,noreferrer');
     setBtStatus(`WhatsApp opened for ${payload.customerPhone}. Review and press Send.`);
@@ -87,7 +96,19 @@ export function ReceiptModal({
               <div><span>Tax:</span><span>{money(payload.sale.tax, payload.shop.currency)}</span></div>
             )}
             <div className="receipt-grand"><b>Total:</b><b>{money(payload.sale.total, payload.shop.currency)}</b></div>
+            {(payload.sale.returned_amount ?? 0) > 0 && (
+              <>
+                <div><span>Returned:</span><span>- {money(payload.sale.returned_amount ?? 0, payload.shop.currency)}</span></div>
+                <div className="receipt-grand"><b>Net Total:</b><b>{money(Math.max(0, payload.sale.total - (payload.sale.returned_amount ?? 0)), payload.shop.currency)}</b></div>
+              </>
+            )}
             <div><span>PAYMENT</span><span>{payload.sale.payment_method}</span></div>
+            {(payload.cashGiven ?? 0) > 0 && (
+              <>
+                <div><span>Cash Given:</span><span>{money(payload.cashGiven!, payload.shop.currency)}</span></div>
+                <div><span>Change Back:</span><b>{money(payload.changeDue ?? 0, payload.shop.currency)}</b></div>
+              </>
+            )}
             {payload.sale.credit_amount > 0 && (
               <div><span>Credit (Khata)</span><span>{money(payload.sale.credit_amount, payload.shop.currency)}</span></div>
             )}
@@ -100,26 +121,28 @@ export function ReceiptModal({
         {btStatus && <p className="pos-message no-print" style={{ marginTop: 10 }}>{btStatus}</p>}
 
         <div className="receipt-actions no-print">
-          {onReuseAsNewBill && (
-            <button type="button" className="bt-btn" onClick={onReuseAsNewBill} title="Copy items into a new editable bill">
-              <ClipboardPenLine size={16} /> Edit as new bill
+          <button type="button" className="green receipt-print-btn" onClick={() => window.print()}>
+            <Printer size={15} /> Print / PDF
+          </button>
+          <div className="receipt-secondary-actions">
+            <button
+              type="button"
+              className="bt-btn"
+              disabled={busy || !isWebBluetoothSupported()}
+              onClick={handleBluetoothPrint}
+              title={isWebBluetoothSupported() ? 'Print via Bluetooth ESC/POS' : 'Requires Chrome/Edge Web Bluetooth'}
+            >
+              <Bluetooth size={14} /> {busy ? 'Printing…' : 'Bluetooth'}
             </button>
-          )}
-          <button type="button" className="green" onClick={() => window.print()}>
-            <Printer size={16} /> Print / PDF
-          </button>
-          <button
-            type="button"
-            className="bt-btn"
-            disabled={busy || !isWebBluetoothSupported()}
-            onClick={handleBluetoothPrint}
-            title={isWebBluetoothSupported() ? 'Print via Bluetooth ESC/POS' : 'Requires Chrome/Edge Web Bluetooth'}
-          >
-            <Bluetooth size={16} /> {busy ? 'Printing…' : 'Bluetooth'}
-          </button>
-          <button type="button" className="bt-btn" onClick={shareOnWhatsApp} title="Send receipt on WhatsApp">
-            <MessageCircle size={16} /> WhatsApp receipt
-          </button>
+            <button type="button" className="bt-btn wa-btn" onClick={shareOnWhatsApp} title="Send receipt on WhatsApp">
+              <MessageCircle size={14} /> WhatsApp
+            </button>
+            {onReuseAsNewBill && (
+              <button type="button" className="bt-btn" onClick={onReuseAsNewBill} title="Copy items into a new editable bill">
+                <ClipboardPenLine size={14} /> Edit bill
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

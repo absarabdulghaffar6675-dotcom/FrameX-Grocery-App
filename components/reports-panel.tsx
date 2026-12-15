@@ -122,10 +122,12 @@ export function ReportsPanel({
       items: items.map((i) => ({
         name: i.product_name,
         qty: i.quantity,
+        unit: products.find((p) => p.id === i.product_id)?.unit,
         unitPrice: i.unit_price,
         lineTotal: i.line_total,
       })),
       customerName: customer?.name ?? null,
+      customerPhone: customer?.phone ?? null,
     });
   }
 

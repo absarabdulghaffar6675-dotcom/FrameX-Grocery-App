@@ -45,7 +45,8 @@ export function ProductsPanel({
   const [busy, setBusy] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
-  const [labelProduct, setLabelProduct] = useState<Product | null>(null);
+  const [labelProducts, setLabelProducts] = useState<Product[] | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [restockId, setRestockId] = useState<string | null>(null);
   const [restockQty, setRestockQty] = useState('1');
 
@@ -59,6 +60,24 @@ export function ProductsPanel({
     () => products.filter((product) => `${product.name} ${product.barcode ?? ''} ${product.category_name ?? ''}`.toLowerCase().includes(query.toLowerCase())),
     [products, query],
   );
+  const allVisibleSelected = visible.length > 0 && visible.every((p) => selectedIds.includes(p.id));
+  const selectedProducts = useMemo(
+    () => products.filter((p) => selectedIds.includes(p.id)),
+    [products, selectedIds],
+  );
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
+  function toggleSelectAllVisible() {
+    if (allVisibleSelected) {
+      const visSet = new Set(visible.map((p) => p.id));
+      setSelectedIds((prev) => prev.filter((id) => !visSet.has(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visible.map((p) => p.id)])));
+    }
+  }
   const today = new Date().toISOString().slice(0, 10);
   const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
 
@@ -212,6 +231,22 @@ export function ProductsPanel({
           <input className={styles.search} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, barcode or category" />
           <button type="button" className="green" onClick={() => { setEditingId(null); setImageFile(null); setForm(blank); setShowEditor(true); }}>+ Add product</button>
         </div>
+        {visible.length > 0 && (
+          <div className={styles.bulkBar}>
+            <label className={styles.selectAll}>
+              <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible} />
+              <span>Select all ({visible.length})</span>
+            </label>
+            {selectedProducts.length > 0 && (
+              <div className={styles.bulkActions}>
+                <button type="button" className={styles.btnStock} onClick={() => setLabelProducts(selectedProducts)}>
+                  Print {selectedProducts.length} label{selectedProducts.length === 1 ? '' : 's'}
+                </button>
+                <button type="button" className={styles.btnLabel} onClick={() => setSelectedIds([])}>Clear</button>
+              </div>
+            )}
+          </div>
+        )}
         <div className={styles.tableHeader}>
           <b>Product</b><b>Category</b><b>Price</b><b>Stock & expiry</b><b />
         </div>
@@ -219,6 +254,13 @@ export function ProductsPanel({
         {visible.length ? visible.map((product) => (
           <div className={styles.row} key={product.id}>
             <span className={styles.prodMain}>
+              <input
+                type="checkbox"
+                className={styles.rowCheck}
+                aria-label={`Select ${product.name}`}
+                checked={selectedIds.includes(product.id)}
+                onChange={() => toggleSelect(product.id)}
+              />
               {product.image_url
                 ? <img src={product.image_url} alt={product.name} className={styles.thumb} />
                 : <span className={styles.avatar}>{product.name.slice(0, 1).toUpperCase()}</span>}
@@ -236,7 +278,7 @@ export function ProductsPanel({
             <span className={styles.actions}>
               <button type="button" className={styles.btnEdit} onClick={() => startEdit(product)}>Edit</button>
               <button type="button" className={styles.btnStock} onClick={() => { setRestockId(product.id); setRestockQty('1'); }}>Stock</button>
-              <button type="button" className={styles.btnLabel} onClick={() => setLabelProduct(product)}>Label</button>
+              <button type="button" className={styles.btnLabel} onClick={() => setLabelProducts([product])}>Label</button>
               <button type="button" className={styles.btnDelete} onClick={() => removeProduct(product.id)}>Delete</button>
             </span>
           </div>
@@ -336,7 +378,7 @@ export function ProductsPanel({
           onClose={() => setScanOpen(false)}
         />
       )}
-      {labelProduct && <BarcodeLabelModal product={labelProduct} currency="PKR" onClose={() => setLabelProduct(null)} />}
+      {labelProducts && <BarcodeLabelModal products={labelProducts} currency="PKR" onClose={() => setLabelProducts(null)} />}
     </div>
   );
 }

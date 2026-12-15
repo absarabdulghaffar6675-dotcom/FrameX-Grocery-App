@@ -3,52 +3,102 @@ import type { Sale, ShopContext } from './types';
 
 export type ReceiptPayload = {
   shop: Pick<ShopContext, 'shopName' | 'shopAddress' | 'shopPhone' | 'currency' | 'receiptFooter'>;
-  sale: Pick<Sale, 'receipt_number' | 'created_at' | 'subtotal' | 'discount' | 'tax' | 'total' | 'payment_method' | 'credit_amount' | 'paid_amount'>;
+  sale: Pick<Sale, 'receipt_number' | 'created_at' | 'subtotal' | 'discount' | 'tax' | 'total' | 'payment_method' | 'credit_amount' | 'paid_amount'> & {
+    returned_amount?: number;
+  };
   items: { name: string; qty: number; unit?: string; rateUnit?: string; unitPrice: number; lineTotal: number }[];
   customerName?: string | null;
   customerPhone?: string | null;
+  cashGiven?: number;
+  changeDue?: number;
 };
+
+type BluetoothLikeCharacteristic = {
+  properties: { write?: boolean; writeWithoutResponse?: boolean; writeWithResponse?: boolean };
+  writeValue?: (value: BufferSource) => Promise<void>;
+  writeValueWithoutResponse?: (value: BufferSource) => Promise<void>;
+  writeValueWithResponse?: (value: BufferSource) => Promise<void>;
+};
+
+let connectedCharacteristic: BluetoothLikeCharacteristic | null = null;
+let connectedPrinterName = '';
+
+function sanitizeEscPosText(value: string): string {
+  return value
+    .replace(/[’‘]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[—–]/g, '-')
+    .replace(/×/g, 'x')
+    .replace(/₨/g, 'Rs.')
+    .replace(/[^\x20-\x7E\n]/g, ' ');
+}
+
+function formatQtyNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : Number(n.toFixed(3)).toString();
+}
+
+function formatPriceNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(2);
+}
 
 async function writeToConnectedPrinter(bytes: Uint8Array) {
   if (!connectedCharacteristic) await connectBluetoothPrinter();
   if (!connectedCharacteristic) throw new Error('Printer is not connected.');
-  for (let offset = 0; offset < bytes.length; offset += 128) {
-    const chunk = bytes.slice(offset, offset + 128);
-    if (connectedCharacteristic.properties.writeWithoutResponse && connectedCharacteristic.writeValueWithoutResponse) {
-      await connectedCharacteristic.writeValueWithoutResponse(chunk);
-    } else if (connectedCharacteristic.writeValueWithResponse) {
-      await connectedCharacteristic.writeValueWithResponse(chunk);
-    } else if (connectedCharacteristic.writeValue) {
-      await connectedCharacteristic.writeValue(chunk);
-    } else {
-      throw new Error('This printer has no supported BLE write method. Use Print / PDF or an ESC/POS BLE printer.');
+
+  // Most BLE thermal printers negotiate a 23-byte GATT MTU (20-byte max payload).
+  // Larger chunks silently drop bytes or throw GATT length errors on Android/Windows.
+  const chunkSize = 20;
+  try {
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      const chunk = bytes.slice(offset, offset + chunkSize);
+      if (connectedCharacteristic.properties.writeWithoutResponse && connectedCharacteristic.writeValueWithoutResponse) {
+        await connectedCharacteristic.writeValueWithoutResponse(chunk);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      } else if (connectedCharacteristic.writeValueWithResponse) {
+        await connectedCharacteristic.writeValueWithResponse(chunk);
+      } else if (connectedCharacteristic.writeValue) {
+        await connectedCharacteristic.writeValue(chunk);
+      } else {
+        throw new Error('This printer has no supported BLE write method. Use Print / PDF or an ESC/POS BLE printer.');
+      }
     }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('disconnect') || msg.includes('gatt')) {
+      connectedCharacteristic = null;
+      connectedPrinterName = '';
+    }
+    throw err;
   }
 }
 
 function padLine(left: string, right: string, width = 32) {
-  const cleanLeft = left.slice(0, Math.max(1, width - right.length - 1));
-  const spaces = Math.max(1, width - cleanLeft.length - right.length);
-  return `${cleanLeft}${' '.repeat(spaces)}${right}`;
+  const cleanLeft = sanitizeEscPosText(left).slice(0, Math.max(1, width - right.length - 1));
+  const cleanRight = sanitizeEscPosText(right);
+  const spaces = Math.max(1, width - cleanLeft.length - cleanRight.length);
+  return `${cleanLeft}${' '.repeat(spaces)}${cleanRight}`;
 }
 
 export function buildEscPosReceiptBytes(payload: ReceiptPayload): Uint8Array {
   const lines: string[] = [];
   const divider = '-'.repeat(32);
 
-  lines.push(payload.shop.shopName.toUpperCase());
-  if (payload.shop.shopAddress) lines.push(payload.shop.shopAddress);
-  if (payload.shop.shopPhone) lines.push(`Tel: ${payload.shop.shopPhone}`);
+  lines.push(sanitizeEscPosText(payload.shop.shopName.toUpperCase()));
+  if (payload.shop.shopAddress) lines.push(sanitizeEscPosText(payload.shop.shopAddress));
+  if (payload.shop.shopPhone) lines.push(sanitizeEscPosText(`Tel: ${payload.shop.shopPhone}`));
   lines.push(divider);
   lines.push(`Receipt: #${payload.sale.receipt_number}`);
-  lines.push(`Date: ${new Date(payload.sale.created_at).toLocaleString()}`);
-  if (payload.customerName || payload.customerPhone) lines.push(`Customer: ${payload.customerName || 'Walk-in'}${payload.customerPhone ? ` (${payload.customerPhone})` : ''}`);
-  lines.push(`Pay: ${payload.sale.payment_method}`);
+  lines.push(sanitizeEscPosText(`Date: ${new Date(payload.sale.created_at).toLocaleString()}`));
+  if (payload.customerName || payload.customerPhone) {
+    lines.push(sanitizeEscPosText(`Customer: ${payload.customerName || 'Walk-in'}${payload.customerPhone ? ` (${payload.customerPhone})` : ''}`));
+  }
+  lines.push(sanitizeEscPosText(`Pay: ${payload.sale.payment_method}`));
   lines.push(divider);
 
   for (const item of payload.items) {
-    lines.push(item.name.slice(0, 32));
-    lines.push(padLine(`  ${item.qty} ${item.unit || ''} x ${item.unitPrice.toFixed(2)}${item.rateUnit ? `/${item.rateUnit}` : ''}`, item.lineTotal.toFixed(0)));
+    lines.push(sanitizeEscPosText(item.name).slice(0, 32));
+    const left = `  ${formatQtyNum(item.qty)}${item.unit ? ` ${item.unit}` : ''} x ${formatPriceNum(item.unitPrice)}${item.rateUnit ? `/${item.rateUnit}` : ''}`;
+    lines.push(padLine(left, formatPriceNum(item.lineTotal)));
   }
 
   lines.push(divider);
@@ -60,12 +110,21 @@ export function buildEscPosReceiptBytes(payload: ReceiptPayload): Uint8Array {
     lines.push(padLine('Tax', money(payload.sale.tax, payload.shop.currency)));
   }
   lines.push(padLine('TOTAL', money(payload.sale.total, payload.shop.currency)));
+  if ((payload.sale.returned_amount ?? 0) > 0) {
+    const returned = Number(payload.sale.returned_amount ?? 0);
+    lines.push(padLine('Returned', `-${money(returned, payload.shop.currency)}`));
+    lines.push(padLine('Net Total', money(Math.max(0, payload.sale.total - returned), payload.shop.currency)));
+  }
   if (payload.sale.credit_amount > 0) {
     lines.push(padLine('Paid', money(payload.sale.paid_amount, payload.shop.currency)));
     lines.push(padLine('Credit (Khata)', money(payload.sale.credit_amount, payload.shop.currency)));
   }
+  if ((payload.cashGiven ?? 0) > 0) {
+    lines.push(padLine('Cash Given', money(payload.cashGiven!, payload.shop.currency)));
+    lines.push(padLine('Change Back', money(payload.changeDue ?? 0, payload.shop.currency)));
+  }
   lines.push(divider);
-  lines.push(payload.shop.receiptFooter || 'Thank you for shopping!');
+  lines.push(sanitizeEscPosText(payload.shop.receiptFooter || 'Thank you for shopping!'));
   lines.push('Powered by FrameX POS');
   lines.push('\n\n\n');
 
@@ -80,16 +139,6 @@ export function buildEscPosReceiptBytes(payload: ReceiptPayload): Uint8Array {
   out.set(cut, init.length + body.length);
   return out;
 }
-
-type BluetoothLikeCharacteristic = {
-  properties: { write?: boolean; writeWithoutResponse?: boolean; writeWithResponse?: boolean };
-  writeValue?: (value: BufferSource) => Promise<void>;
-  writeValueWithoutResponse?: (value: BufferSource) => Promise<void>;
-  writeValueWithResponse?: (value: BufferSource) => Promise<void>;
-};
-
-let connectedCharacteristic: BluetoothLikeCharacteristic | null = null;
-let connectedPrinterName = '';
 
 export function isWebBluetoothSupported() {
   return typeof navigator !== 'undefined' && 'bluetooth' in navigator;
@@ -107,6 +156,7 @@ export async function connectBluetoothPrinter(): Promise<string> {
     bluetooth: {
       requestDevice: (opts: unknown) => Promise<{
         name?: string;
+        addEventListener?: (event: string, cb: () => void) => void;
         gatt?: {
           connect: () => Promise<{
             getPrimaryServices: () => Promise<{
@@ -129,7 +179,15 @@ export async function connectBluetoothPrinter(): Promise<string> {
     ],
   });
 
-  if (!device.gatt) throw new Error(`“${device.name || 'Selected device'}” is not a BLE printer. Browser Bluetooth cannot use classic Bluetooth printers; use Print / PDF or a BLE ESC/POS model.`);
+  if (!device.gatt) {
+    throw new Error(`“${device.name || 'Selected device'}” is not a BLE printer. Browser Bluetooth cannot use classic Bluetooth printers; use Print / PDF or a BLE ESC/POS model.`);
+  }
+
+  device.addEventListener?.('gattserverdisconnected', () => {
+    connectedCharacteristic = null;
+    connectedPrinterName = '';
+  });
+
   const server = await device.gatt.connect();
   const services = await server.getPrimaryServices();
 
@@ -154,7 +212,7 @@ export async function printBluetoothTestPage(shopName: string) {
   const encoder = new TextEncoder();
   const content = [
     '\x1b\x40',
-    shopName.toUpperCase(),
+    sanitizeEscPosText(shopName.toUpperCase()),
     'FrameX Bluetooth printer test',
     '--------------------------------',
     'Product name          Qty x Rate',

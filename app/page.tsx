@@ -345,6 +345,8 @@ export default function Home() {
             currency={shop?.currency}
             onOpenProducts={() => setTab('Products')}
             onOpenInventory={() => setTab('Inventory')}
+            onOpenReports={() => setTab('Reports')}
+            onOpenPos={() => setTab('POS Billing')}
             onOpenBill={openRecentBill}
           />
         )}
