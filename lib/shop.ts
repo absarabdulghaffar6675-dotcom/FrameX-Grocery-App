@@ -1,6 +1,6 @@
 import { supabase } from './supabase/client';
 import { categoryName, daysAgo, daysFromNow, productTone, startOfDay } from './format';
-import { loadOfflineSnapshot } from './offline-queue';
+import { loadOfflineSalesAsSales, loadOfflineSnapshot, parseReceiptSeq } from './offline-queue';
 import { summarizeSalesWithReturns, type ReturnItemSummary } from './sales-summary';
 import type {
   Category,
@@ -25,10 +25,13 @@ function isNetworkFailure(error: unknown): boolean {
 
 export async function requireShop(): Promise<ShopContext> {
   if (!supabase) throw new Error('Supabase is not configured.');
+  const { data: { session } } = await supabase.auth.getSession();
+  const sessionUserId = session?.user?.id;
+
   try {
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError && isNetworkFailure(authError)) {
-      const snap = loadOfflineSnapshot();
+      const snap = loadOfflineSnapshot(sessionUserId);
       if (snap?.shop) return snap.shop;
     }
     if (!user) {
@@ -51,7 +54,7 @@ export async function requireShop(): Promise<ShopContext> {
       .single();
     if (shopError) {
       if (isNetworkFailure(shopError)) {
-        const snap = loadOfflineSnapshot();
+        const snap = loadOfflineSnapshot(user.id);
         if (snap?.shop) return snap.shop;
       }
       throw new Error(shopError.message);
@@ -70,6 +73,7 @@ export async function requireShop(): Promise<ShopContext> {
     }
 
     return {
+      userId: user.id,
       shopId: shop.id,
       shopName: shop.name,
       shopAddress: shop.address,
@@ -84,31 +88,31 @@ export async function requireShop(): Promise<ShopContext> {
     };
   } catch (error) {
     if (isNetworkFailure(error)) {
-      const snap = loadOfflineSnapshot();
+      const snap = loadOfflineSnapshot(sessionUserId);
       if (snap?.shop) return snap.shop;
     }
     throw error;
   }
 }
 
-export async function loadCategories(): Promise<Category[]> {
+export async function loadCategories(userId?: string): Promise<Category[]> {
   if (!supabase) return [];
   const { data, error } = await supabase.from('categories').select('id,name').order('name');
   if (error) {
-    if (isNetworkFailure(error)) return loadOfflineSnapshot()?.categories ?? [];
+    if (isNetworkFailure(error)) return loadOfflineSnapshot(userId)?.categories ?? [];
     throw new Error(error.message);
   }
   return data ?? [];
 }
 
-export async function loadProducts(): Promise<Product[]> {
+export async function loadProducts(userId?: string): Promise<Product[]> {
   if (!supabase) return [];
   const { data, error } = await supabase
     .from('products')
     .select('id,name,barcode,sale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date,categories(name)')
     .order('name');
   if (error) {
-    if (isNetworkFailure(error)) return loadOfflineSnapshot()?.products ?? [];
+    if (isNetworkFailure(error)) return loadOfflineSnapshot(userId)?.products ?? [];
     throw new Error(error.message);
   }
   return (data ?? []).map((row) => {
@@ -177,14 +181,14 @@ export async function loadStockMovements(limit = 1000): Promise<StockMovement[]>
   });
 }
 
-export async function loadCustomers(): Promise<Customer[]> {
+export async function loadCustomers(userId?: string): Promise<Customer[]> {
   if (!supabase) return [];
   const { data, error } = await supabase
     .from('customers')
     .select('id,name,phone,address,balance,credit_limit,created_at')
     .order('name');
   if (error) {
-    if (isNetworkFailure(error)) return loadOfflineSnapshot()?.customers ?? [];
+    if (isNetworkFailure(error)) return loadOfflineSnapshot(userId)?.customers ?? [];
     return [];
   }
   return (data ?? []).map((c) => ({
@@ -192,6 +196,21 @@ export async function loadCustomers(): Promise<Customer[]> {
     balance: Number(c.balance),
     credit_limit: Number(c.credit_limit),
   })) as Customer[];
+}
+
+export async function loadLatestReceiptSeq(): Promise<number> {
+  if (!supabase) return 0;
+  const { data, error } = await supabase
+    .from('sales')
+    .select('receipt_number')
+    .order('created_at', { ascending: false })
+    .limit(20);
+  if (error || !data) return 0;
+  let maxSeq = 0;
+  for (const row of data) {
+    maxSeq = Math.max(maxSeq, parseReceiptSeq((row as { receipt_number?: string }).receipt_number));
+  }
+  return maxSeq;
 }
 
 export async function loadCustomerLedger(customerId: string): Promise<CustomerLedgerEntry[]> {
@@ -234,8 +253,14 @@ export async function loadExpenses(fromDate?: string, toDate?: string): Promise<
   return (data ?? []).map((e) => ({ ...e, amount: Number(e.amount) })) as Expense[];
 }
 
-export async function loadSales(fromIso?: string, toIso?: string): Promise<Sale[]> {
-  if (!supabase) return [];
+export async function loadSales(fromIso?: string, toIso?: string, shopId?: string): Promise<Sale[]> {
+  const offlineSales = loadOfflineSalesAsSales(shopId).filter((s) => {
+    if (fromIso && s.created_at < fromIso) return false;
+    if (toIso && s.created_at > toIso) return false;
+    return true;
+  });
+
+  if (!supabase) return offlineSales;
   let query = supabase
     .from('sales')
     .select('id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at')
@@ -243,8 +268,8 @@ export async function loadSales(fromIso?: string, toIso?: string): Promise<Sale[
   if (fromIso) query = query.gte('created_at', fromIso);
   if (toIso) query = query.lte('created_at', toIso);
   const { data, error } = await query.limit(500);
-  if (error) return [];
-  return (data ?? []).map((s) => ({
+  if (error) return offlineSales;
+  const onlineSales = (data ?? []).map((s) => ({
     ...s,
     subtotal: Number(s.subtotal),
     discount: Number(s.discount),
@@ -257,6 +282,7 @@ export async function loadSales(fromIso?: string, toIso?: string): Promise<Sale[
     returned_amount: Number(s.returned_amount ?? 0),
     status: (s.status || 'completed') as Sale['status'],
   })) as Sale[];
+  return [...offlineSales, ...onlineSales].sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 export async function loadSaleItems(saleId: string): Promise<SaleItem[]> {
@@ -320,9 +346,10 @@ export async function loadReturnItemsForSales(saleIds: string[]): Promise<Return
   return rows;
 }
 
-export async function loadDashboard(products: Product[]): Promise<DashboardData> {
+export async function loadDashboard(products: Product[], shopId?: string): Promise<DashboardData> {
+  const offlineSales = loadOfflineSalesAsSales(shopId);
   if (!supabase) {
-    return emptyDashboard(products);
+    return dashboardFromSales(products, offlineSales, [], new Map(), []);
   }
   const today = startOfDay();
   const yesterday = daysAgo(1);
@@ -334,11 +361,11 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
     .order('created_at', { ascending: false });
 
   if (error) {
-    if (isNetworkFailure(error)) return emptyDashboard(products);
+    if (isNetworkFailure(error)) return dashboardFromSales(products, offlineSales, [], new Map(), []);
     throw new Error(error.message);
   }
 
-  const sales = (data ?? []).map((s) => ({
+  const onlineSales = (data ?? []).map((s) => ({
     ...s,
     subtotal: Number(s.subtotal),
     discount: Number(s.discount),
@@ -352,32 +379,15 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
     status: (s.status || 'completed') as Sale['status'],
   })) as Sale[];
 
-  const saleIds = sales.map((sale) => sale.id);
-  const returnItems = await loadReturnItemsForSales(saleIds);
-
-  const todayIso = today.toISOString();
-  const yesterdayIso = yesterday.toISOString();
-  const todays = sales.filter((sale) => sale.created_at >= todayIso);
-  const yesterdays = sales.filter((sale) => sale.created_at >= yesterdayIso && sale.created_at < todayIso);
-  const todaySummary = summarizeSalesWithReturns(todays, returnItems);
-  const yesterdaySummary = summarizeSalesWithReturns(yesterdays, returnItems);
-  const weekSummary = summarizeSalesWithReturns(sales, returnItems);
-
-  const weekBars = Array.from({ length: 7 }, (_, index) => {
-    const day = daysAgo(6 - index);
-    const next = new Date(day);
-    next.setDate(day.getDate() + 1);
-    return sales
-      .filter((sale) => sale.created_at >= day.toISOString() && sale.created_at < next.toISOString())
-      .reduce((sumVal, sale) => sumVal + Math.max(0, Number(sale.total) - Number(sale.returned_amount || 0)), 0);
-  });
+  const onlineIds = onlineSales.map((sale) => sale.id);
+  const returnItems = await loadReturnItemsForSales(onlineIds);
 
   const ranked = new Map<string, { sold: number; revenue: number }>();
-  if (saleIds.length) {
+  if (onlineIds.length) {
     const { data: weekItems } = await supabase
       .from('sale_items')
       .select('product_name,quantity,line_total')
-      .in('sale_id', saleIds);
+      .in('sale_id', onlineIds);
     for (const item of weekItems ?? []) {
       const current = ranked.get(item.product_name) ?? { sold: 0, revenue: 0 };
       current.sold += Number(item.quantity);
@@ -392,11 +402,6 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
       current.revenue = Math.max(0, current.revenue - ret.line_refund);
     }
   }
-  const topProducts = [...ranked.entries()]
-    .filter(([, value]) => value.sold > 0)
-    .sort((a, b) => b[1].sold - a[1].sold)
-    .slice(0, 4)
-    .map(([name, value]) => ({ name, ...value }));
 
   const soonIso = daysFromNow(30).toISOString().slice(0, 10);
   const { data: batchRows } = await supabase
@@ -423,6 +428,53 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
     };
   });
 
+  const combinedSales = [...offlineSales, ...onlineSales].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return dashboardFromSales(products, combinedSales, returnItems, ranked, expiringBatches);
+}
+
+function dashboardFromSales(
+  products: Product[],
+  sales: Sale[],
+  returnItems: ReturnItemSummary[],
+  ranked: Map<string, { sold: number; revenue: number }>,
+  expiringBatches: ProductBatch[],
+): DashboardData {
+  const today = startOfDay();
+  const yesterday = daysAgo(1);
+  const todayIso = today.toISOString();
+  const yesterdayIso = yesterday.toISOString();
+  const todays = sales.filter((sale) => sale.created_at >= todayIso);
+  const yesterdays = sales.filter((sale) => sale.created_at >= yesterdayIso && sale.created_at < todayIso);
+  const todaySummary = summarizeSalesWithReturns(todays, returnItems);
+  const yesterdaySummary = summarizeSalesWithReturns(yesterdays, returnItems);
+  const weekSummary = summarizeSalesWithReturns(sales, returnItems);
+
+  const weekBars = Array.from({ length: 7 }, (_, index) => {
+    const day = daysAgo(6 - index);
+    const next = new Date(day);
+    next.setDate(day.getDate() + 1);
+    return sales
+      .filter((sale) => sale.created_at >= day.toISOString() && sale.created_at < next.toISOString())
+      .reduce((sumVal, sale) => sumVal + Math.max(0, Number(sale.total) - Number(sale.returned_amount || 0)), 0);
+  });
+
+  const mergedRank = new Map(ranked);
+  for (const sale of sales) {
+    if (!sale.offline || !sale.items) continue;
+    for (const item of sale.items) {
+      const current = mergedRank.get(item.product_name) ?? { sold: 0, revenue: 0 };
+      current.sold += Number(item.quantity);
+      current.revenue += Number(item.line_total);
+      mergedRank.set(item.product_name, current);
+    }
+  }
+
+  const topProducts = [...mergedRank.entries()]
+    .filter(([, value]) => value.sold > 0)
+    .sort((a, b) => b[1].sold - a[1].sold)
+    .slice(0, 4)
+    .map(([name, value]) => ({ name, ...value }));
+
   return {
     todaySales: todaySummary.netSales,
     todayProfit: todaySummary.netProfit,
@@ -436,28 +488,8 @@ export async function loadDashboard(products: Product[]): Promise<DashboardData>
     weekBars,
     lowStock: products.filter((product) => product.stock_quantity <= product.minimum_stock),
     expiringBatches,
-    // Dashboard is a live today view. Older receipts remain available in Reports.
     recentBills: todays,
     topProducts,
-  };
-}
-
-function emptyDashboard(products: Product[]): DashboardData {
-  return {
-    todaySales: 0,
-    todayProfit: 0,
-    todayBills: 0,
-    todayItems: 0,
-    todayReturns: 0,
-    todayReturnedBills: 0,
-    todayPartialReturns: 0,
-    yesterdaySales: 0,
-    weekSales: 0,
-    weekBars: [0, 0, 0, 0, 0, 0, 0],
-    lowStock: products.filter((product) => product.stock_quantity <= product.minimum_stock),
-    expiringBatches: [],
-    recentBills: [],
-    topProducts: [],
   };
 }
 

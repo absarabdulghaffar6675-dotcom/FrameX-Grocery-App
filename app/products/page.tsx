@@ -20,8 +20,8 @@ export default function ProductsPage() {
       const shop = await requireShop();
       setShopId(shop.shopId);
       const [nextProducts, nextCategories, nextMovements] = await Promise.all([
-        loadProducts(),
-        loadCategories(),
+        loadProducts(shop.userId),
+        loadCategories(shop.userId),
         loadStockMovements(),
       ]);
       setProducts(nextProducts);

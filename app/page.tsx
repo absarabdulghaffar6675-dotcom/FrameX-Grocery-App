@@ -24,6 +24,7 @@ import { SettingsPanel } from '../components/settings-panel';
 import { initials, productTone } from '../lib/format';
 import {
   applyQueuedStockDeductions,
+  clearOfflineSnapshot,
   loadQueuedSales,
   removeQueuedSale,
   saveOfflineSnapshot,
@@ -34,6 +35,7 @@ import {
   loadCustomers,
   loadDashboard,
   loadHeldBills,
+  loadLatestReceiptSeq,
   loadProducts,
   loadStockMovements,
   loadSaleItems,
@@ -94,14 +96,15 @@ export default function Home() {
     try {
       const context = await requireShop();
       setShop(context);
-      const [nextProducts, nextCategories, nextCustomers, nextHeld, nextMovements] = await Promise.all([
-        loadProducts(),
-        loadCategories(),
-        loadCustomers(),
+      const [nextProducts, nextCategories, nextCustomers, nextHeld, nextMovements, latestSeq] = await Promise.all([
+        loadProducts(context.userId),
+        loadCategories(context.userId),
+        loadCustomers(context.userId),
         loadHeldBills(),
         loadStockMovements(),
+        navigator.onLine ? loadLatestReceiptSeq() : Promise.resolve(0),
       ]);
-      const queue = loadQueuedSales();
+      const queue = loadQueuedSales(context.shopId);
       setQueuedCount(queue.length);
       const adjustedProducts = applyQueuedStockDeductions(nextProducts, queue);
       setProducts(adjustedProducts);
@@ -109,14 +112,16 @@ export default function Home() {
       setMovements(nextMovements);
       setCustomers(nextCustomers);
       setHeldBills(nextHeld);
-      setDashboard(await loadDashboard(adjustedProducts));
+      setDashboard(await loadDashboard(adjustedProducts, context.shopId));
 
       if (navigator.onLine) {
         saveOfflineSnapshot({
+          userId: context.userId,
           shop: context,
           products: nextProducts,
           categories: nextCategories,
           customers: nextCustomers,
+          lastReceiptSeq: latestSeq,
         });
       }
     } catch (error) {
@@ -126,8 +131,8 @@ export default function Home() {
   }, []);
 
   const syncOfflineSales = useCallback(async () => {
-    if (!supabase || !navigator.onLine) return;
-    const queue = loadQueuedSales();
+    if (!supabase || !navigator.onLine || !shop?.shopId) return;
+    const queue = loadQueuedSales(shop.shopId);
     if (!queue.length) {
       setQueuedCount(0);
       return;
@@ -144,7 +149,7 @@ export default function Home() {
         p_credit_amount: item.creditAmount,
       });
       if (!error) {
-        removeQueuedSale(item.localId);
+        removeQueuedSale(shop.shopId, item.localId);
         synced += 1;
       } else {
         setMessage(`Offline sync stopped on ${item.receiptNumber}: ${error.message}`);
@@ -152,21 +157,19 @@ export default function Home() {
       }
     }
     setSyncing(false);
-    setQueuedCount(loadQueuedSales().length);
+    setQueuedCount(loadQueuedSales(shop.shopId).length);
     if (synced > 0) {
       setReceiptToast(`Synced ${synced} offline bill${synced === 1 ? '' : 's'} to Supabase.`);
       await refresh();
     }
-  }, [refresh]);
+  }, [refresh, shop?.shopId]);
 
   useEffect(() => {
     setOnline(navigator.onLine);
-    setQueuedCount(loadQueuedSales().length);
     refresh();
 
     const onOnline = () => {
       setOnline(true);
-      syncOfflineSales();
     };
     const onOffline = () => setOnline(false);
     const onBeforeInstall = (e: Event) => {
@@ -183,7 +186,13 @@ export default function Home() {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
     };
-  }, [refresh, syncOfflineSales]);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (online && shop?.shopId && queuedCount > 0) {
+      syncOfflineSales();
+    }
+  }, [online, shop?.shopId, queuedCount, syncOfflineSales]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -227,6 +236,36 @@ export default function Home() {
 
   async function openRecentBill(sale: Sale) {
     if (!shop) return;
+    if (sale.offline && sale.items) {
+      const customer = customers.find((c) => c.id === sale.customer_id);
+      const reusableLines = sale.items.flatMap((item) => {
+        const current = products.find((product) => product.id === item.product_id);
+        if (!current || current.stock_quantity <= 0) return [];
+        return [{
+          id: current.id, name: current.name, price: current.sale_price, purchase: current.purchase_price,
+          qty: Math.min(item.quantity, current.stock_quantity), stock: current.stock_quantity, unit: current.unit,
+          tone: productTone(current.name), image_url: current.image_url,
+        }];
+      });
+      setReceiptCart(reusableLines);
+      setActiveReceipt({
+        shop,
+        sale,
+        items: sale.items.map((i) => ({
+          name: i.product_name,
+          qty: i.quantity,
+          unit: products.find((product) => product.id === i.product_id)?.unit,
+          unitPrice: i.unit_price,
+          lineTotal: i.line_total,
+        })),
+        customerName: sale.customerName ?? customer?.name ?? null,
+        customerPhone: sale.customerPhone ?? customer?.phone ?? null,
+        cashGiven: sale.cashGiven,
+        changeDue: sale.changeDue,
+      });
+      return;
+    }
+
     const items = await loadSaleItems(sale.id);
     const customer = customers.find((c) => c.id === sale.customer_id);
     const reusableLines = items.flatMap((item) => {
@@ -245,7 +284,7 @@ export default function Home() {
       items: items.map((i) => ({
         name: i.product_name,
         qty: i.quantity,
-          unit: products.find((product) => product.id === i.product_id)?.unit,
+        unit: products.find((product) => product.id === i.product_id)?.unit,
         unitPrice: i.unit_price,
         lineTotal: i.line_total,
       })),
@@ -255,6 +294,8 @@ export default function Home() {
   }
 
   async function signOut() {
+    clearOfflineSnapshot(shop?.userId);
+    sessionStorage.removeItem('framex_google_signup');
     await supabase?.auth.signOut();
     location.href = '/login';
   }
@@ -351,8 +392,9 @@ export default function Home() {
           />
         )}
 
-        {tab === 'POS Billing' && (
+        {tab === 'POS Billing' && shop && (
           <PosPanel
+            key={shop.shopId}
             shop={shop}
             products={products}
             customers={customers}
@@ -369,7 +411,7 @@ export default function Home() {
         )}
 
         {tab === 'Products' && shop && (
-          <ProductsPanel shopId={shop.shopId} products={products} categories={categories} onChange={refresh} />
+          <ProductsPanel key={shop.shopId} shopId={shop.shopId} products={products} categories={categories} onChange={refresh} />
         )}
 
         {tab === 'Inventory' && (
@@ -377,11 +419,12 @@ export default function Home() {
         )}
 
         {tab === 'Customers' && shop && (
-          <CustomersPanel shopId={shop.shopId} currency={shop.currency} customers={customers} onChange={refresh} />
+          <CustomersPanel key={shop.shopId} shopId={shop.shopId} currency={shop.currency} customers={customers} onChange={refresh} />
         )}
 
         {tab === 'Reports' && shop && (
           <ReportsPanel
+            key={shop.shopId}
             shop={shop}
             products={products}
             customers={customers}
@@ -392,7 +435,7 @@ export default function Home() {
         )}
 
         {tab === 'Settings' && shop && (
-          <SettingsPanel shop={shop} onSaved={refresh} onSignOut={signOut} />
+          <SettingsPanel key={shop.shopId} shop={shop} onSaved={refresh} onSignOut={signOut} />
         )}
       </section>
 

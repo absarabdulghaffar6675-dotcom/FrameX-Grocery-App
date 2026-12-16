@@ -203,7 +203,7 @@ export function DashboardPanel({
                     <b>#{bill.receipt_number}</b>
                     <small>
                       {new Date(bill.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      {bill.status !== 'completed' ? ` · ${bill.status === 'returned' ? 'Returned' : 'Partial return'}` : ''}
+                      {bill.offline ? ' · Offline (pending sync)' : bill.status !== 'completed' ? ` · ${bill.status === 'returned' ? 'Returned' : 'Partial return'}` : ''}
                     </small>
                   </span>
                   <em>{bill.payment_method}</em>

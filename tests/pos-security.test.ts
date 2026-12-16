@@ -7,6 +7,15 @@ import { buildCsv, buildExcelWorkbookXml, escapeCsvCell } from '../lib/export.ts
 import { buildEscPosReceiptBytes } from '../lib/printer.ts';
 import { encodeBarcodeRuns, generateEan13Barcode, isValidEan13 } from '../lib/barcode.ts';
 import { summarizeSalesWithReturns } from '../lib/sales-summary.ts';
+import {
+  computeNextReceiptNumber,
+  enqueueOfflineSale,
+  loadOfflineSalesAsSales,
+  loadOfflineSnapshot,
+  loadQueuedSales,
+  parseReceiptSeq,
+  saveOfflineSnapshot,
+} from '../lib/offline-queue.ts';
 
 const root = process.cwd();
 
@@ -206,5 +215,82 @@ describe('Security, RLS, and PWA checks', () => {
     assert.equal(manifest.display, 'standalone');
     assert.equal(manifest.start_url, '/');
     assert.ok(fs.existsSync(path.join(root, 'public', 'sw.js')));
+  });
+
+  it('isolates offline snapshots and queued receipts per user and shop, with sequential receipt numbers', () => {
+    const store = new Map<string, string>();
+    store.set('framex_offline_snapshot_v1', JSON.stringify({ shop: { shopName: 'Leaked Shop' } }));
+    store.set('framex_offline_sales_queue_v1', JSON.stringify([{ receiptNumber: 'OFF-999' }]));
+
+    const mockStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+
+    const g = globalThis as unknown as { window?: unknown; localStorage?: typeof mockStorage };
+    const prevWindow = g.window;
+    const prevStorage = g.localStorage;
+    g.window = {};
+    g.localStorage = mockStorage;
+
+    try {
+      saveOfflineSnapshot({
+        userId: 'user-a',
+        shop: {
+          userId: 'user-a', shopId: 'shop-a', shopName: 'Alpha Mart', shopAddress: 'Street 1',
+          shopPhone: '03001112222', currency: 'PKR', ownerName: 'Ali', ownerEmail: 'ali@example.com',
+          taxEnabled: false, taxRate: 0, receiptFooter: 'Thanks', logoUrl: null,
+        },
+        products: [],
+        categories: [],
+        customers: [],
+        lastReceiptSeq: 48,
+      });
+
+      assert.equal(store.has('framex_offline_snapshot_v1'), false);
+      assert.equal(store.has('framex_offline_sales_queue_v1'), false);
+      assert.equal(loadOfflineSnapshot('user-a')?.shop.shopName, 'Alpha Mart');
+      assert.equal(loadOfflineSnapshot('user-b'), null);
+
+      const nextNo1 = computeNextReceiptNumber(48, []);
+      assert.equal(nextNo1, 'FX-000049');
+      assert.equal(parseReceiptSeq(nextNo1), 49);
+
+      enqueueOfflineSale({
+        localId: 'loc-1',
+        shopId: 'shop-a',
+        receiptNumber: nextNo1,
+        createdAt: '2026-12-17T10:00:00Z',
+        items: [{ product_id: 'p1', product_name: 'Rice', quantity: 2, display_qty: 2, unit: 'kg', unit_price: 250, purchase_price: 200, line_total: 500 }],
+        paymentMethod: 'Cash',
+        discount: 0,
+        tax: 0,
+        customerId: null,
+        customerName: 'Bilal',
+        customerPhone: '03001234567',
+        creditAmount: 0,
+        cashGiven: 1000,
+        changeDue: 500,
+        subtotal: 500,
+        total: 500,
+        profit: 100,
+        itemCount: 2,
+      });
+
+      const nextNo2 = computeNextReceiptNumber(48, loadQueuedSales('shop-a'));
+      assert.equal(nextNo2, 'FX-000050');
+      assert.equal(loadQueuedSales('shop-b').length, 0);
+
+      const savedOffline = loadOfflineSalesAsSales('shop-a');
+      assert.equal(savedOffline.length, 1);
+      assert.equal(savedOffline[0].receipt_number, 'FX-000049');
+      assert.equal(savedOffline[0].cashGiven, 1000);
+      assert.equal(savedOffline[0].changeDue, 500);
+      assert.equal(savedOffline[0].items?.[0].product_name, 'Rice');
+    } finally {
+      g.window = prevWindow;
+      g.localStorage = prevStorage;
+    }
   });
 });

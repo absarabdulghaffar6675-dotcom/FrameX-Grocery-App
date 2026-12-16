@@ -26,6 +26,9 @@ export function SettingsPanel({
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [printerName, setPrinterName] = useState(getConnectedPrinterName());
   const [gunScanner, setGunScanner] = useState(() => typeof window !== 'undefined' && localStorage.getItem('framex_gun_scanner') === 'enabled');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwMessage, setPwMessage] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -96,6 +99,30 @@ export function SettingsPanel({
     setGunScanner(enabled);
     localStorage.setItem('framex_gun_scanner', enabled ? 'enabled' : 'disabled');
     setMessage(enabled ? 'Gun barcode scanner mode enabled. Connect a USB/Bluetooth keyboard-wedge scanner; scan codes into the POS search field.' : 'Gun barcode scanner mode disabled.');
+  }
+
+  async function updatePassword(e: FormEvent) {
+    e.preventDefault();
+    if (!supabase) return;
+    if (newPassword.length < 6) {
+      setPwMessage('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwMessage('Passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    setPwMessage('');
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setBusy(false);
+    if (error) {
+      setPwMessage(error.message);
+      return;
+    }
+    setNewPassword('');
+    setConfirmPassword('');
+    setPwMessage('Password updated.');
   }
 
   return (
@@ -170,6 +197,16 @@ export function SettingsPanel({
           <p className="eyebrow">ACCOUNT</p>
           <p style={{ margin: '6px 0' }}><b>{shop.ownerName}</b></p>
           <p className="empty-copy" style={{ padding: '0 0 10px' }}>{shop.ownerEmail}</p>
+          <form className="stack-form" onSubmit={updatePassword} style={{ marginBottom: 14 }}>
+            <label>New password
+              <input type="password" minLength={6} placeholder="At least 6 characters" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+            </label>
+            <label>Confirm password
+              <input type="password" minLength={6} placeholder="Re-enter password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
+            </label>
+            {pwMessage && <p className="pos-message" style={{ margin: 0 }}>{pwMessage}</p>}
+            <button type="submit" className="bt-btn" disabled={busy}>Change password</button>
+          </form>
           <button className="green" type="button" onClick={onSignOut}>Sign out</button>
         </div>
       </aside>

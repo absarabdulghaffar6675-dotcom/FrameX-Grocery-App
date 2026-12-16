@@ -4,7 +4,7 @@ import { CreditCard, Minus, PauseCircle, PlayCircle, Plus, Search, Trash2, UserR
 import { InlineBarcodeScanner, type InlineScanOutcome } from './inline-barcode-scanner';
 import { money, productTone } from '../lib/format';
 import { computeCartTotals, computeCashChange, type DiscountType } from '../lib/pos-math';
-import { enqueueOfflineSale } from '../lib/offline-queue';
+import { enqueueOfflineSale, getNextOfflineReceiptNumber } from '../lib/offline-queue';
 import { toCartProduct } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { ReceiptPayload } from '../lib/printer';
@@ -433,29 +433,39 @@ export function PosPanel({
       };
     });
 
-    if (!online || !supabase) {
+    const saveAsOfflineSale = async () => {
       const localId = crypto.randomUUID();
-      const receiptNumber = `OFF-${Date.now().toString().slice(-6)}`;
+      const receiptNumber = getNextOfflineReceiptNumber(shop.userId, shop.shopId);
       const createdAt = new Date().toISOString();
       enqueueOfflineSale({
         localId,
+        shopId: shop.shopId,
         receiptNumber,
         createdAt,
-        items: cart.map((line) => ({
+        items: cart.map((line, idx) => ({
           product_id: line.id,
           product_name: line.name,
           quantity: storedQuantity(line),
-          unit_price: line.price,
+          display_qty: line.qty,
+          unit: itemsSnapshot[idx].unit,
+          rate_unit: itemsSnapshot[idx].rateUnit,
+          unit_price: itemsSnapshot[idx].unitPrice,
           purchase_price: line.purchase,
+          line_total: itemsSnapshot[idx].lineTotal,
         })),
         paymentMethod: method,
         discount: totals.discount,
         tax: totals.tax,
         customerId: resolvedCustomerId || null,
+        customerName: resolvedCustomerName,
+        customerPhone: resolvedCustomerPhone,
         creditAmount,
+        cashGiven: checkoutCash.cashGiven || undefined,
+        changeDue: checkoutCash.cashGiven ? checkoutCash.changeDue : undefined,
         subtotal: totals.subtotal,
         total: totals.total,
         profit: totals.profit,
+        itemCount: totals.itemCount,
       });
 
       const offlineSale: Sale = {
@@ -475,6 +485,10 @@ export function PosPanel({
         status: 'completed',
         created_at: createdAt,
         offline: true,
+        customerName: resolvedCustomerName,
+        customerPhone: resolvedCustomerPhone,
+        cashGiven: checkoutCash.cashGiven || undefined,
+        changeDue: checkoutCash.cashGiven ? checkoutCash.changeDue : undefined,
       };
 
       setCart([]);
@@ -497,6 +511,10 @@ export function PosPanel({
         cashGiven: checkoutCash.cashGiven || undefined,
         changeDue: checkoutCash.cashGiven ? checkoutCash.changeDue : undefined,
       });
+    };
+
+    if (!online || !supabase) {
+      await saveAsOfflineSale();
       return;
     }
 
@@ -514,11 +532,11 @@ export function PosPanel({
 
     if (error) {
       const lower = error.message.toLowerCase();
-      if (lower.includes('failed to fetch') || lower.includes('network')) {
-        setMessage('Network lost — switch offline or retry.');
-      } else {
-        setMessage(error.message);
+      if (lower.includes('failed to fetch') || lower.includes('network') || lower.includes('load failed')) {
+        await saveAsOfflineSale();
+        return;
       }
+      setMessage(error.message);
       return;
     }
 

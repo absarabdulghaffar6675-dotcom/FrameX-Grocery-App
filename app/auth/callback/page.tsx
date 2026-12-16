@@ -8,20 +8,30 @@ function safeNext(raw: string | null) {
 }
 
 export default function AuthCallbackPage() {
-  const [message, setMessage] = useState('Completing your secure Google sign-in…');
+  const [message, setMessage] = useState('Completing your secure sign-in…');
   useEffect(() => {
     async function finish() {
       if (!supabase) { setMessage('Supabase is not configured for this deployment.'); return; }
       const params = new URLSearchParams(window.location.search);
       const failure = params.get('error_description') || params.get('error');
-      if (failure) { setMessage(`Google sign-in failed: ${failure}`); return; }
+      if (failure) { setMessage(`Sign-in failed: ${failure}`); return; }
+
       const code = params.get('code');
       if (code) {
         const { error } = await supabase.auth.exchangeCodeForSession(code);
-        if (error) { setMessage(`Google sign-in failed: ${error.message}`); return; }
+        if (error) { setMessage(`Verification failed: ${error.message}`); return; }
       }
+
+      const type = params.get('type');
+      const nextTarget = type === 'recovery' ? '/reset-password' : safeNext(params.get('next'));
+      if (nextTarget === '/reset-password') {
+        location.replace('/reset-password');
+        return;
+      }
+
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) { setMessage('Google did not return a session. Try again, or use email sign-in.'); return; }
+      if (!user) { setMessage('Session was not returned. Try again, or use email sign-in.'); return; }
+
       const savedRegistration = sessionStorage.getItem('framex_google_signup');
       if (savedRegistration) {
         try {
@@ -33,7 +43,7 @@ export default function AuthCallbackPage() {
           sessionStorage.removeItem('framex_google_signup');
         } catch { sessionStorage.removeItem('framex_google_signup'); }
       }
-      location.replace(safeNext(params.get('next')));
+      location.replace(nextTarget);
     }
     finish();
   }, []);

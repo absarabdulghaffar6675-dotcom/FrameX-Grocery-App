@@ -54,13 +54,13 @@ export function ReportsPanel({
     const fromIso = new Date(`${effectiveRange.from}T00:00:00`).toISOString();
     const toIso = new Date(`${effectiveRange.to}T23:59:59.999`).toISOString();
     const [nextSales, nextExpenses] = await Promise.all([
-      loadSales(fromIso, toIso),
+      loadSales(fromIso, toIso, shop.shopId),
       loadExpenses(effectiveRange.from, effectiveRange.to),
     ]);
     setSales(nextSales);
     setExpenses(nextExpenses);
-    setReturnItemRows(await loadReturnItemsForSales(nextSales.map((s) => s.id)));
-  }, [effectiveRange]);
+    setReturnItemRows(await loadReturnItemsForSales(nextSales.filter((s) => !s.offline).map((s) => s.id)));
+  }, [effectiveRange, shop.shopId]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -114,6 +114,25 @@ export function ReportsPanel({
   }
 
   async function viewReceipt(sale: Sale) {
+    if (sale.offline && sale.items) {
+      const customer = customers.find((c) => c.id === sale.customer_id);
+      onOpenReceipt({
+        shop,
+        sale,
+        items: sale.items.map((i) => ({
+          name: i.product_name,
+          qty: i.quantity,
+          unit: products.find((p) => p.id === i.product_id)?.unit,
+          unitPrice: i.unit_price,
+          lineTotal: i.line_total,
+        })),
+        customerName: sale.customerName ?? customer?.name ?? null,
+        customerPhone: sale.customerPhone ?? customer?.phone ?? null,
+        cashGiven: sale.cashGiven,
+        changeDue: sale.changeDue,
+      });
+      return;
+    }
     const items = await loadSaleItems(sale.id);
     const customer = customers.find((c) => c.id === sale.customer_id);
     onOpenReceipt({
@@ -284,13 +303,13 @@ export function ReportsPanel({
             <div key={s.id} className="report-bill">
               <div>
                 <b>#{s.receipt_number}</b>
-                <small>{new Date(s.created_at).toLocaleString()} · {s.payment_method}{s.status !== 'completed' ? ` · ${s.status}` : ''}</small>
+                <small>{new Date(s.created_at).toLocaleString()} · {s.payment_method}{s.offline ? ' · Offline (pending sync)' : s.status !== 'completed' ? ` · ${s.status}` : ''}</small>
               </div>
               <b>{money(s.total - s.returned_amount, shop.currency)}</b>
               <div style={{ display: 'flex', gap: 6 }}>
                 <button type="button" className="mini-btn" onClick={() => viewReceipt(s)}><ReceiptText size={14} /> Receipt</button>
                 <button type="button" className="mini-btn" onClick={() => onEditSale(s)}>Edit</button>
-                {s.status !== 'returned' && (
+                {!s.offline && s.status !== 'returned' && (
                   <button type="button" className="mini-btn warn" onClick={() => openReturn(s)}><RotateCcw size={14} /> Return</button>
                 )}
               </div>

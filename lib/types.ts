@@ -109,6 +109,10 @@ export type Sale = {
   created_at: string;
   offline?: boolean;
   items?: SaleItem[];
+  customerName?: string | null;
+  customerPhone?: string | null;
+  cashGiven?: number;
+  changeDue?: number;
 };
 
 export type Expense = {
@@ -122,6 +126,7 @@ export type Expense = {
 };
 
 export type ShopContext = {
+  userId: string;
   shopId: string;
   shopName: string;
   shopAddress: string | null;
@@ -152,17 +157,35 @@ export type DashboardData = {
   topProducts: { name: string; sold: number; revenue: number }[];
 };
 
+export type QueuedSaleItem = {
+  product_id: string;
+  product_name: string;
+  quantity: number;
+  display_qty?: number;
+  unit?: string;
+  rate_unit?: string;
+  unit_price: number;
+  purchase_price: number;
+  line_total?: number;
+};
+
 export type QueuedSale = {
   localId: string;
+  shopId: string;
   receiptNumber: string;
   createdAt: string;
-  items: { product_id: string; product_name: string; quantity: number; unit_price: number; purchase_price: number }[];
+  items: QueuedSaleItem[];
   paymentMethod: string;
   discount: number;
   tax: number;
   customerId: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
   creditAmount: number;
+  cashGiven?: number;
+  changeDue?: number;
   subtotal: number;
   total: number;
   profit: number;
+  itemCount?: number;
 };
