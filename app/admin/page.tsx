@@ -76,7 +76,7 @@ export default function AdminPage() {
 
     if (!me?.is_platform_admin) {
       setAuthorized(false);
-      setMessage(`Only FrameX Admin can access this panel. Signed in as ${user.id}.${profileError ? ` (${profileError.message})` : ''}`);
+      setMessage(`Only FrameX Admin can access this panel. Signed in as ${user.email || 'this account'}.${profileError ? ` (${profileError.message})` : ''}`);
       return;
     }
     setAuthorized(true);
