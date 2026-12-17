@@ -68,7 +68,7 @@ export default function AdminPage() {
       location.href = '/login';
       return;
     }
-    const { data: me, error: profileError } = await supabase
+    const { data: me } = await supabase
       .from('profiles')
       .select('is_platform_admin')
       .eq('id', user.id)
@@ -76,7 +76,7 @@ export default function AdminPage() {
 
     if (!me?.is_platform_admin) {
       setAuthorized(false);
-      setMessage(`Only FrameX Admin can access this panel. Signed in as ${user.email || 'this account'}.${profileError ? ` (${profileError.message})` : ''}`);
+      setMessage('Only FrameX Admin can access this panel.');
       return;
     }
     setAuthorized(true);
