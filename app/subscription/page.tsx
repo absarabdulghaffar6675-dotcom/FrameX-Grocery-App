@@ -10,6 +10,7 @@ export default function SubscriptionPage() {
   const [shopName, setShopName] = useState('');
   const [monthlyPrice, setMonthlyPrice] = useState<number>(platform.defaultMonthlyPrice);
   const [status, setStatus] = useState('pending');
+  const [isTrial, setIsTrial] = useState(false);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [latestRejection, setLatestRejection] = useState<string | null>(null);
   const [method, setMethod] = useState('Easypaisa');
@@ -43,7 +44,7 @@ export default function SubscriptionPage() {
 
       const { data: sub, error: subError } = await supabase
         .from('subscriptions')
-        .select('status,monthly_price,expires_at')
+        .select('status,monthly_price,expires_at,is_trial')
         .eq('shop_id', shop.id)
         .single();
       if (subError) {
@@ -53,6 +54,7 @@ export default function SubscriptionPage() {
       if (sub?.monthly_price && Number(sub.monthly_price) > 0) {
         setMonthlyPrice(Number(sub.monthly_price));
       }
+      setIsTrial(Boolean((sub as { is_trial?: boolean } | null)?.is_trial));
       setExpiresAt(sub?.expires_at ?? null);
       const isExpired = sub?.expires_at && new Date(sub.expires_at) < new Date();
       setStatus(sub?.status === 'active' && isExpired ? 'expired' : (sub?.status ?? 'pending'));
@@ -113,17 +115,22 @@ export default function SubscriptionPage() {
     <main className={styles.page}>
       <section className={styles.card}>
         <img className={styles.logo} src="/framex-logo.png" alt="FrameX" />
-        <p className="eyebrow">{shopName ? `${shopName.toUpperCase()} · ` : ''}SUBSCRIPTION {status.toUpperCase()}</p>
+        <p className="eyebrow">
+          {shopName ? `${shopName.toUpperCase()} · ` : ''}
+          {status === 'active' && isTrial ? '14-DAY FREE TRIAL' : `SUBSCRIPTION ${status.toUpperCase()}`}
+        </p>
         <h1>
           {status === 'active'
-            ? 'Your subscription is active'
+            ? (isTrial ? 'You are on a 14-day free trial' : 'Your subscription is active')
             : status === 'suspended'
               ? 'Your shop subscription is suspended'
-              : 'Your shop is waiting for activation'}
+              : isTrial
+                ? 'Your 14-day free trial has ended'
+                : 'Your shop is waiting for activation'}
         </h1>
         <p className={styles.intro}>
           {status === 'active' && expiresAt
-            ? `Active until ${new Date(expiresAt).toLocaleDateString()}. You can submit an early renewal request below.`
+            ? `${isTrial ? 'Trial' : 'Active'} until ${new Date(expiresAt).toLocaleDateString()}. You can submit your monthly payment below anytime.`
             : 'Submit your monthly payment request. Access to POS, products, and reports opens as soon as FrameX Admin approves it.'}
         </p>
         {latestRejection && (

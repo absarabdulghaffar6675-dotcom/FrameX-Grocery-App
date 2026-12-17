@@ -63,7 +63,7 @@ export async function requireShop(): Promise<ShopContext> {
 
     const { data: subscription } = await supabase
       .from('subscriptions')
-      .select('status,expires_at')
+      .select('status,expires_at,is_trial')
       .eq('shop_id', shop.id)
       .single();
 
@@ -71,6 +71,11 @@ export async function requireShop(): Promise<ShopContext> {
       location.href = '/subscription';
       throw new Error('Subscription inactive');
     }
+
+    const isTrial = Boolean((subscription as { is_trial?: boolean }).is_trial);
+    const trialDaysLeft = subscription.expires_at
+      ? Math.max(0, Math.ceil((new Date(subscription.expires_at).getTime() - Date.now()) / 86400000))
+      : 0;
 
     return {
       userId: user.id,
@@ -85,6 +90,9 @@ export async function requireShop(): Promise<ShopContext> {
       taxRate: Number(shop.tax_rate ?? 0),
       receiptFooter: shop.receipt_footer || 'Thank you for shopping with us!',
       logoUrl: shop.logo_url ?? null,
+      isTrial,
+      trialDaysLeft,
+      subscriptionExpiresAt: subscription.expires_at ?? null,
     };
   } catch (error) {
     if (isNetworkFailure(error)) {

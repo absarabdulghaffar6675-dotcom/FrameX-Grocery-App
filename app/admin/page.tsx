@@ -20,6 +20,7 @@ type PaymentRequest = {
 type ShopSubRow = {
   shop_id: string;
   status: 'pending' | 'active' | 'expired' | 'suspended';
+  is_trial?: boolean;
   monthly_price: number;
   starts_at: string | null;
   expires_at: string | null;
@@ -29,7 +30,7 @@ type ShopSubRow = {
     phone: string | null;
     address: string | null;
     created_at: string;
-    profiles: { full_name: string; email: string | null }[] | { full_name: string; email: string | null } | null;
+    profiles: { full_name: string; email: string | null; is_platform_admin?: boolean }[] | { full_name: string; email: string | null; is_platform_admin?: boolean } | null;
   } | null;
 };
 
@@ -40,12 +41,13 @@ function shopLabel(raw: PaymentRequest['shops']): string {
 }
 
 function ownerInfo(raw: NonNullable<ShopSubRow['shops']>['profiles']) {
-  if (!raw) return { full_name: 'Owner', email: '' };
+  if (!raw) return { full_name: 'Owner', email: '', is_platform_admin: false };
   const p = Array.isArray(raw) ? raw[0] : raw;
-  return { full_name: p?.full_name ?? 'Owner', email: p?.email ?? '' };
+  return { full_name: p?.full_name ?? 'Owner', email: p?.email ?? '', is_platform_admin: Boolean(p?.is_platform_admin) };
 }
 
 export default function AdminPage() {
+  const [authorized, setAuthorized] = useState<boolean | null>(null);
   const [tab, setTab] = useState<'requests' | 'shops'>('requests');
   const [requests, setRequests] = useState<PaymentRequest[]>([]);
   const [shops, setShops] = useState<ShopSubRow[]>([]);
@@ -72,9 +74,11 @@ export default function AdminPage() {
       .single();
 
     if (!me?.is_platform_admin) {
-      setMessage(`Signed in as ${user.id}. Mark this UUID as FrameX Admin in Supabase SQL Editor.${profileError ? ` (${profileError.message})` : ''}`);
+      setAuthorized(false);
+      setMessage(`Only FrameX Admin can access this panel. Signed in as ${user.id}.${profileError ? ` (${profileError.message})` : ''}`);
       return;
     }
+    setAuthorized(true);
 
     const [{ data: reqRows, error: reqErr }, { data: subRows, error: subErr }] = await Promise.all([
       supabase
@@ -83,7 +87,7 @@ export default function AdminPage() {
         .order('submitted_at', { ascending: false }),
       supabase
         .from('subscriptions')
-        .select('shop_id,status,monthly_price,starts_at,expires_at,shops(id,name,phone,address,created_at,profiles(full_name,email))')
+        .select('shop_id,status,is_trial,monthly_price,starts_at,expires_at,shops(id,name,phone,address,created_at,profiles(full_name,email,is_platform_admin))')
         .order('updated_at', { ascending: false }),
     ]);
 
@@ -97,7 +101,10 @@ export default function AdminPage() {
     }
 
     setRequests((reqRows ?? []) as unknown as PaymentRequest[]);
-    const nextShops = (subRows ?? []) as unknown as ShopSubRow[];
+    // Hide the admin owner's own auto-created placeholder shop from client metrics
+    const nextShops = ((subRows ?? []) as unknown as ShopSubRow[]).filter(
+      (s) => !(s.shops && ownerInfo(s.shops.profiles).is_platform_admin),
+    );
     setShops(nextShops);
     const prices: Record<string, string> = {};
     for (const s of nextShops) prices[s.shop_id] = String(Number(s.monthly_price || 3000));
@@ -196,24 +203,43 @@ export default function AdminPage() {
   }
 
   const stats = useMemo(() => {
-    const active = shops.filter((s) => s.status === 'active');
+    const active = shops.filter((s) => s.status === 'active' && (!s.expires_at || new Date(s.expires_at) > new Date()));
+    const trials = active.filter((s) => Boolean(s.is_trial));
+    const paidActive = active.filter((s) => !s.is_trial);
     const pending = requests.filter((r) => r.status === 'pending');
     const approvedTotal = requests
       .filter((r) => r.status === 'approved')
       .reduce((sum, r) => sum + Number(r.amount || 0), 0);
-    const mrr = active.reduce((sum, s) => sum + Number(s.monthly_price || 0), 0);
-    return { totalShops: shops.length, activeCount: active.length, pendingCount: pending.length, approvedTotal, mrr };
+    const mrr = paidActive.reduce((sum, s) => sum + Number(s.monthly_price || 0), 0);
+    return { totalShops: shops.length, activeCount: paidActive.length, trialCount: trials.length, pendingCount: pending.length, approvedTotal, mrr };
   }, [shops, requests]);
 
   const filteredShops = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return shops.filter((s) => {
-      if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+      if (statusFilter === 'trial' && !(s.status === 'active' && s.is_trial)) return false;
+      if (statusFilter !== 'all' && statusFilter !== 'trial' && s.status !== statusFilter) return false;
       if (!needle) return true;
       const owner = s.shops ? ownerInfo(s.shops.profiles) : { full_name: '', email: '' };
       return `${s.shops?.name ?? ''} ${owner.full_name} ${owner.email} ${s.shops?.phone ?? ''}`.toLowerCase().includes(needle);
     });
   }, [shops, query, statusFilter]);
+
+  if (authorized === false) {
+    return (
+      <main className={styles.page}>
+        <section className="table-card" style={{ maxWidth: 460, margin: '60px auto', padding: 28, textAlign: 'center', display: 'grid', gap: 12 }}>
+          <p className="eyebrow">FRAMEX ADMIN ONLY</p>
+          <h1 style={{ margin: 0 }}>Restricted access</h1>
+          <p className={styles.message}>{message}</p>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+            <button type="button" className="green" onClick={() => { location.href = '/'; }}>Back to my shop</button>
+            <button type="button" className={styles.ghostBtn} onClick={signOut}>Sign out</button>
+          </div>
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main className={styles.page}>
@@ -230,8 +256,9 @@ export default function AdminPage() {
       </header>
 
       <section className={styles.kpis}>
-        <div className={styles.kpi}><small>Total shops</small><b>{stats.totalShops}</b></div>
-        <div className={styles.kpi}><small>Active shops</small><b>{stats.activeCount}</b></div>
+        <div className={styles.kpi}><small>Client shops</small><b>{stats.totalShops}</b></div>
+        <div className={styles.kpi}><small>Paid active</small><b>{stats.activeCount}</b></div>
+        <div className={styles.kpi}><small>14-day trials</small><b>{stats.trialCount}</b></div>
         <div className={styles.kpi}><small>Pending requests</small><b>{stats.pendingCount}</b></div>
         <div className={styles.kpi}><small>Active MRR</small><b>Rs. {stats.mrr.toLocaleString()}</b></div>
         <div className={styles.kpi}><small>Approved revenue</small><b>Rs. {stats.approvedTotal.toLocaleString()}</b></div>
@@ -295,6 +322,7 @@ export default function AdminPage() {
             <input className={styles.search} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search shop name, owner, email, or phone…" />
             <select className={styles.filter} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
               <option value="all">All statuses</option>
+              <option value="trial">14-day trial</option>
               <option value="active">Active</option>
               <option value="pending">Pending</option>
               <option value="expired">Expired</option>
@@ -307,13 +335,15 @@ export default function AdminPage() {
             </div>
             {filteredShops.map((s) => {
               const owner = s.shops ? ownerInfo(s.shops.profiles) : { full_name: 'Owner', email: '' };
+              const isExpired = s.status === 'active' && s.expires_at && new Date(s.expires_at) < new Date();
+              const displayStatus = isExpired ? 'expired' : s.status === 'active' && s.is_trial ? 'trial' : s.status;
               return (
                 <div className={styles.shopRow} key={s.shop_id}>
                   <span>
                     <b>{s.shops?.name ?? 'Shop'}</b>
                     <small>{owner.full_name}{owner.email ? ` · ${owner.email}` : ''}{s.shops?.phone ? ` · ${s.shops.phone}` : ''}</small>
                   </span>
-                  <span className={styles['status_' + s.status]}>{s.status}</span>
+                  <span className={styles['status_' + (displayStatus === 'trial' ? 'pending' : displayStatus)]}>{displayStatus}</span>
                   <span>
                     <input
                       type="number"

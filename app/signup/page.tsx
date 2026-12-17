@@ -72,16 +72,16 @@ export default function SignupPage() {
         <h1>Frame<span>X</span></h1>
         <p>Set up your grocery shop in a few minutes.</p>
         <div className={styles.plan}>
-          <b>FrameX monthly plan</b>
-          <strong>Rs. 3,000 <small>/ month</small></strong>
-          <span>Access starts after payment approval.</span>
+          <b>14-day free trial included</b>
+          <strong>Rs. 3,000 <small>/ month after trial</small></strong>
+          <span>Full POS, inventory, and reports unlocked right away.</span>
         </div>
       </section>
       <section className={styles.card}>
         <div>
           <p className="eyebrow">CREATE YOUR SHOP</p>
-          <h2>Get started with FrameX</h2>
-          <p className={styles.sub}>Your account begins in pending status until the subscription payment is approved.</p>
+          <h2>Start your 14-day free trial</h2>
+          <p className={styles.sub}>Get instant access to FrameX POS for 14 days. Subscribe anytime to continue after your trial.</p>
         </div>
         <button type="button" className={styles.google} disabled={busy} onClick={signUpWithGoogle}>
           <span>G</span> Sign up with Google

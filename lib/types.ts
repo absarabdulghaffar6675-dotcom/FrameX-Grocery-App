@@ -138,6 +138,9 @@ export type ShopContext = {
   taxRate: number;
   receiptFooter: string;
   logoUrl: string | null;
+  isTrial?: boolean;
+  trialDaysLeft?: number;
+  subscriptionExpiresAt?: string | null;
 };
 
 export type DashboardData = {

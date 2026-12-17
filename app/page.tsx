@@ -320,9 +320,15 @@ export default function Home() {
           ))}
         </nav>
         <div className="upgrade">
-          <b>Grow with FrameX</b>
-          <small>Your subscription is active</small>
-          <button type="button" onClick={() => { location.href = '/subscription'; }}>Manage plan</button>
+          <b>{shop?.isTrial ? '14-day free trial' : 'Grow with FrameX'}</b>
+          <small>
+            {shop?.isTrial
+              ? `${shop.trialDaysLeft ?? 0} day${shop.trialDaysLeft === 1 ? '' : 's'} left in trial`
+              : 'Your subscription is active'}
+          </small>
+          <button type="button" onClick={() => { location.href = '/subscription'; }}>
+            {shop?.isTrial ? 'Upgrade plan' : 'Manage plan'}
+          </button>
         </div>
         <button className="profile" type="button" onClick={signOut}>
           <span>{initials(shop?.ownerName || 'FX')}</span>

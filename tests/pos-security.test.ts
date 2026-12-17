@@ -217,6 +217,15 @@ describe('Security, RLS, and PWA checks', () => {
     assert.ok(fs.existsSync(path.join(root, 'public', 'sw.js')));
   });
 
+  it('configures 14-day trial and cascade delete foreign keys in migration 010', () => {
+    const sql010 = fs.readFileSync(path.join(root, 'supabase', 'migrations', '010_trial_cascade_and_admin_cleanup.sql'), 'utf8');
+    assert.match(sql010, /interval '14 days'/i);
+    assert.match(sql010, /is_trial/i);
+    assert.match(sql010, /references public\.profiles\(id\) on delete cascade/i);
+    assert.match(sql010, /references public\.shops\(id\) on delete cascade/i);
+    assert.match(sql010, /references public\.sales\(id\) on delete cascade/i);
+  });
+
   it('isolates offline snapshots and queued receipts per user and shop, with sequential receipt numbers', () => {
     const store = new Map<string, string>();
     store.set('framex_offline_snapshot_v1', JSON.stringify({ shop: { shopName: 'Leaked Shop' } }));
