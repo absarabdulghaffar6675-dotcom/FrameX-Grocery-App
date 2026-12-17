@@ -62,7 +62,11 @@ export default function AdminPage() {
   const [busy, setBusy] = useState('');
 
   async function load() {
-    if (!supabase) return;
+    if (!supabase) {
+      setAuthorized(false);
+      setMessage('Supabase is not configured.');
+      return;
+    }
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
       location.href = '/login';
@@ -225,6 +229,18 @@ export default function AdminPage() {
       return `${s.shops?.name ?? ''} ${owner.full_name} ${owner.email} ${s.shops?.phone ?? ''}`.toLowerCase().includes(needle);
     });
   }, [shops, query, statusFilter]);
+
+  if (authorized === null) {
+    return (
+      <main className={styles.page}>
+        <section className="table-card" style={{ maxWidth: 460, margin: '60px auto', padding: 28, textAlign: 'center', display: 'grid', gap: 12 }}>
+          <p className="eyebrow">FRAMEX ADMIN ONLY</p>
+          <h1 style={{ margin: 0 }}>Checking access…</h1>
+          <p className={styles.message}>{message}</p>
+        </section>
+      </main>
+    );
+  }
 
   if (authorized === false) {
     return (
