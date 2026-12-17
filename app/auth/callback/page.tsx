@@ -36,13 +36,52 @@ export default function AuthCallbackPage() {
       if (savedRegistration) {
         try {
           const details = JSON.parse(savedRegistration) as { full_name: string; phone: string; shop_name: string; address: string };
-          const { error: profileError } = await supabase.from('profiles').update({ full_name: details.full_name, phone: details.phone }).eq('id', user.id);
+          const { error: profileError } = await supabase
+            .from('profiles')
+            .update({ full_name: details.full_name, phone: details.phone })
+            .eq('id', user.id);
           if (profileError) { setMessage(`Google sign-in succeeded, but profile setup failed: ${profileError.message}`); return; }
-          const { error: shopError } = await supabase.from('shops').update({ name: details.shop_name, address: details.address, phone: details.phone }).eq('owner_id', user.id);
+          const { error: shopError } = await supabase
+            .from('shops')
+            .update({
+              name: details.shop_name,
+              address: details.address,
+              phone: details.phone,
+              is_setup_complete: true,
+            })
+            .eq('owner_id', user.id);
           if (shopError) { setMessage(`Google sign-in succeeded, but shop setup failed: ${shopError.message}`); return; }
           sessionStorage.removeItem('framex_google_signup');
-        } catch { sessionStorage.removeItem('framex_google_signup'); }
+        } catch {
+          sessionStorage.removeItem('framex_google_signup');
+        }
+        location.replace(nextTarget);
+        return;
       }
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('is_platform_admin')
+        .eq('id', user.id)
+        .single();
+      if (profile?.is_platform_admin) {
+        location.replace('/admin');
+        return;
+      }
+
+      const { data: shop } = await supabase
+        .from('shops')
+        .select('is_setup_complete')
+        .eq('owner_id', user.id)
+        .single();
+
+      if (!shop || shop.is_setup_complete === false) {
+        await supabase.rpc('cleanup_incomplete_google_user');
+        await supabase.auth.signOut();
+        location.replace('/signup?notice=create-first');
+        return;
+      }
+
       location.replace(nextTarget);
     }
     finish();

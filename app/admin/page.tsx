@@ -30,6 +30,7 @@ type ShopSubRow = {
     phone: string | null;
     address: string | null;
     created_at: string;
+    is_setup_complete?: boolean;
     profiles: { full_name: string; email: string | null; is_platform_admin?: boolean }[] | { full_name: string; email: string | null; is_platform_admin?: boolean } | null;
   } | null;
 };
@@ -87,7 +88,7 @@ export default function AdminPage() {
         .order('submitted_at', { ascending: false }),
       supabase
         .from('subscriptions')
-        .select('shop_id,status,is_trial,monthly_price,starts_at,expires_at,shops(id,name,phone,address,created_at,profiles(full_name,email,is_platform_admin))')
+        .select('shop_id,status,is_trial,monthly_price,starts_at,expires_at,shops(id,name,phone,address,created_at,is_setup_complete,profiles(full_name,email,is_platform_admin))')
         .order('updated_at', { ascending: false }),
     ]);
 
@@ -101,9 +102,9 @@ export default function AdminPage() {
     }
 
     setRequests((reqRows ?? []) as unknown as PaymentRequest[]);
-    // Hide the admin owner's own auto-created placeholder shop from client metrics
+    // Hide the admin owner's own auto-created placeholder shop and incomplete OAuth rows
     const nextShops = ((subRows ?? []) as unknown as ShopSubRow[]).filter(
-      (s) => !(s.shops && ownerInfo(s.shops.profiles).is_platform_admin),
+      (s) => !(s.shops && ownerInfo(s.shops.profiles).is_platform_admin) && s.shops?.is_setup_complete !== false,
     );
     setShops(nextShops);
     const prices: Record<string, string> = {};

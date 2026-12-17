@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase/client';
 import styles from '../auth.module.css';
 
@@ -8,6 +8,13 @@ export default function SignupPage() {
   const [form, setForm] = useState({ name: '', phone: '', shop: '', address: '', email: '', password: '' });
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const notice = new URLSearchParams(window.location.search).get('notice');
+    if (notice === 'create-first') {
+      setMessage('No FrameX shop account was found for that Google email. Enter your shop details below to create your account first.');
+    }
+  }, []);
 
   const field = (key: keyof typeof form, label: string, type = 'text') => (
     <label>{label}
@@ -57,7 +64,10 @@ export default function SignupPage() {
     }));
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/auth/callback?next=/` },
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback?flow=signup&next=/`,
+        queryParams: { prompt: 'select_account' },
+      },
     });
     if (error) {
       setBusy(false);

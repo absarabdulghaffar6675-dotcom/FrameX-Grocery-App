@@ -224,6 +224,10 @@ describe('Security, RLS, and PWA checks', () => {
     assert.match(sql010, /references public\.profiles\(id\) on delete cascade/i);
     assert.match(sql010, /references public\.shops\(id\) on delete cascade/i);
     assert.match(sql010, /references public\.sales\(id\) on delete cascade/i);
+
+    const sql011 = fs.readFileSync(path.join(root, 'supabase', 'migrations', '011_require_signup_before_login.sql'), 'utf8');
+    assert.match(sql011, /is_setup_complete/i);
+    assert.match(sql011, /cleanup_incomplete_google_user/i);
   });
 
   it('isolates offline snapshots and queued receipts per user and shop, with sequential receipt numbers', () => {

@@ -49,7 +49,7 @@ export async function requireShop(): Promise<ShopContext> {
     }
     const { data: shop, error: shopError } = await supabase
       .from('shops')
-      .select('id,name,address,phone,currency,tax_enabled,tax_rate,receipt_footer,logo_url')
+      .select('id,name,address,phone,currency,tax_enabled,tax_rate,receipt_footer,logo_url,is_setup_complete')
       .eq('owner_id', user.id)
       .single();
     if (shopError) {
@@ -60,6 +60,12 @@ export async function requireShop(): Promise<ShopContext> {
       throw new Error(shopError.message);
     }
     if (!shop) throw new Error('No shop is linked to this account.');
+    if ((shop as { is_setup_complete?: boolean }).is_setup_complete === false) {
+      await supabase.rpc('cleanup_incomplete_google_user');
+      await supabase.auth.signOut();
+      location.href = '/signup?notice=create-first';
+      throw new Error('Setup incomplete');
+    }
 
     const { data: subscription } = await supabase
       .from('subscriptions')

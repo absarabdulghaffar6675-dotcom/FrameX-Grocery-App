@@ -28,7 +28,7 @@ export default function ProductsPage() {
       setCategories(nextCategories);
       setMovements(nextMovements);
     } catch (error) {
-      if (error instanceof Error && ['Signed out', 'Admin account', 'Subscription inactive'].includes(error.message)) return;
+      if (error instanceof Error && ['Signed out', 'Admin account', 'Subscription inactive', 'Setup incomplete'].includes(error.message)) return;
       setMessage(error instanceof Error ? error.message : 'Could not load products');
     }
   }

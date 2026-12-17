@@ -165,7 +165,20 @@ export default function SubscriptionPage() {
           <button className={'green ' + styles.submit} disabled={busy}>{busy ? 'Uploading…' : 'Submit payment request'}</button>
         </form>
         <p className={styles.switch}>
-          {status === 'active' ? <Link href="/">Back to POS & Dashboard</Link> : <Link href="/login">Use a different account</Link>}
+          {status === 'active'
+            ? <Link href="/">Back to POS & Dashboard</Link>
+            : (
+              <button
+                type="button"
+                onClick={async () => {
+                  await supabase?.auth.signOut();
+                  location.href = '/login';
+                }}
+                style={{ color: '#08a83f', fontWeight: 700, padding: 0 }}
+              >
+                Sign out &amp; use a different account
+              </button>
+            )}
         </p>
       </section>
     </main>
