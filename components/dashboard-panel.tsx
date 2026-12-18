@@ -1,5 +1,19 @@
 'use client';
-import { ArrowUpRight, BarChart3, ChevronRight, PackagePlus, RotateCcw, ShoppingBag, TrendingUp, AlertTriangle, Clock } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Clock,
+  PackagePlus,
+  Plus,
+  ReceiptText,
+  RotateCcw,
+  ScanLine,
+  ShoppingBag,
+  ShoppingCart,
+  TrendingUp,
+  Wallet,
+} from 'lucide-react';
 import { money, productTone } from '../lib/format';
 import type { DashboardData, Sale } from '../lib/types';
 
@@ -22,9 +36,18 @@ export function DashboardPanel({
   onOpenPos?: () => void;
   onOpenBill?: (sale: Sale) => void;
 }) {
+  const [todayDateLabel, setTodayDateLabel] = useState('');
+
+  useEffect(() => {
+    setTodayDateLabel(
+      new Date().toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }),
+    );
+  }, []);
+
   const maxBar = Math.max(...data.weekBars, 1);
   const activeWeekDays = data.weekBars.filter((v) => v > 0).length || 1;
   const dailyAvg = data.weekSales / activeWeekDays;
+  const avgSale = data.todayBills > 0 ? data.todaySales / data.todayBills : 0;
   const change = data.yesterdaySales === 0
     ? (data.todaySales > 0 ? '+100%' : '0%')
     : `${data.todaySales >= data.yesterdaySales ? '+' : ''}${(((data.todaySales - data.yesterdaySales) / data.yesterdaySales) * 100).toFixed(1)}%`;
@@ -40,64 +63,87 @@ export function DashboardPanel({
 
   return (
     <div className="dash-shell">
-      <div className="dash-quick-bar">
-        <div className="dash-quick-pills">
-          {onOpenPos && (
-            <button type="button" className="dash-pill primary" onClick={onOpenPos}>
-              <PackagePlus size={15} /> Start POS bill
-            </button>
-          )}
-          <button type="button" className="dash-pill" onClick={onOpenInventory}>
-            <ShoppingBag size={15} /> Restock inventory
-          </button>
-          {onOpenReports && (
-            <button type="button" className="dash-pill" onClick={onOpenReports}>
-              <BarChart3 size={15} /> Sales &amp; profit reports
-            </button>
-          )}
-        </div>
-      </div>
+      <section className="dash-hero-card">
+        <div className="dash-hero-top">
+          <div className="dash-hero-main">
+            <h2>Today</h2>
+            <p className="dash-hero-date">{todayDateLabel || 'Live shop overview'}</p>
+            <span className="dash-hero-pill">Total sales</span>
+            <strong className="dash-hero-amount">{money(data.todaySales, currency)}</strong>
+            <span className="dash-hero-avg">
+              Avg bill {money(avgSale, currency)} · {change} vs yesterday
+            </span>
+          </div>
 
-      <div className="stats premium-stats">
-        <Stat
-          icon="₨"
-          label="Today’s sales"
-          value={money(data.todaySales, currency)}
-          change={`${change} vs yesterday`}
-          tone="green"
-        />
-        <Stat
-          icon="◈"
-          label="Today’s profit"
-          value={money(data.todayProfit, currency)}
-          change="Net after returns"
-          tone="blue"
-        />
-        <Stat
-          icon="▣"
-          label="Orders completed"
-          value={String(data.todayBills)}
-          change={`${data.todayBills} active today`}
-          tone="amber"
-        />
-        <Stat
-          icon="⌁"
-          label="Items sold"
-          value={String(data.todayItems)}
-          change="Net items sold"
-          tone="purple"
-        />
-        <Stat
-          icon="↺"
-          label="Returns today"
-          value={money(data.todayReturns, currency)}
-          change={data.todayReturnedBills || data.todayPartialReturns
-            ? `${data.todayReturnedBills} full · ${data.todayPartialReturns} partial`
-            : 'No returns today'}
-          tone="rose"
-          isReturn
-        />
-      </div>
+          <div className="dash-hero-art" aria-hidden="true">
+            <svg viewBox="0 0 180 140" fill="none">
+              <path d="M22 36c0-7 6-12 14-12 3-7 12-10 20-6 5-4 13-2 15 4 6 1 10 6 10 12H22Z" fill="rgba(255,255,255,0.16)" />
+              <path d="M126 24c0-5 5-9 11-9 3-5 10-7 15-4 4-3 10-1 11 4 4 1 7 4 7 9h-44Z" fill="rgba(255,255,255,0.14)" />
+              <rect x="64" y="48" width="96" height="72" rx="10" fill="rgba(255,255,255,0.18)" />
+              <path d="M58 48h108l-7 19H65l-7-19Z" fill="rgba(255,255,255,0.34)" />
+              <rect x="78" y="75" width="32" height="24" rx="5" fill="rgba(255,255,255,0.26)" />
+              <rect x="118" y="75" width="26" height="45" rx="5" fill="rgba(255,255,255,0.28)" />
+              <circle cx="42" cy="88" r="14" fill="rgba(255,255,255,0.18)" />
+              <rect x="40" y="96" width="4" height="24" rx="2" fill="rgba(255,255,255,0.26)" />
+              <circle cx="24" cy="96" r="10" fill="rgba(255,255,255,0.14)" />
+              <rect x="23" y="102" width="3" height="18" rx="1.5" fill="rgba(255,255,255,0.22)" />
+            </svg>
+          </div>
+        </div>
+
+        <div className="hero-mini-grid">
+          <div className="hero-mini-stat">
+            <span className="hero-mini-ico"><Wallet size={16} /></span>
+            <div>
+              <small>Profit</small>
+              <b>{money(data.todayProfit, currency)}</b>
+            </div>
+          </div>
+          <div className="hero-mini-stat">
+            <span className="hero-mini-ico"><ShoppingCart size={16} /></span>
+            <div>
+              <small>Items</small>
+              <b>{data.todayItems}</b>
+            </div>
+          </div>
+          <div className="hero-mini-stat">
+            <span className="hero-mini-ico"><ShoppingBag size={16} /></span>
+            <div>
+              <small>Orders</small>
+              <b>{data.todayBills}</b>
+            </div>
+          </div>
+          <div className="hero-mini-stat">
+            <span className="hero-mini-ico"><RotateCcw size={16} /></span>
+            <div>
+              <small>Returns</small>
+              <b>{money(data.todayReturns, currency)}</b>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="quick-actions-wrap">
+        <b className="quick-actions-heading">Quick actions</b>
+        <div className="quick-actions-grid">
+          <button type="button" className="quick-action-tile" onClick={onOpenPos ?? onOpenProducts}>
+            <span><ScanLine size={20} /></span>
+            <small>Scan</small>
+          </button>
+          <button type="button" className="quick-action-tile" onClick={onOpenProducts}>
+            <span><PackagePlus size={20} /></span>
+            <small>Add Product</small>
+          </button>
+          <button type="button" className="quick-action-tile" onClick={onOpenInventory}>
+            <span><ShoppingBag size={20} /></span>
+            <small>Restock</small>
+          </button>
+          <button type="button" className="quick-action-tile" onClick={onOpenReports ?? onOpenInventory}>
+            <span><BarChart3 size={20} /></span>
+            <small>Reports</small>
+          </button>
+        </div>
+      </section>
 
       <div className="dash-grid">
         <section className="chart-card premium-card">
@@ -134,15 +180,15 @@ export function DashboardPanel({
             <button type="button" onClick={onOpenProducts}>All products</button>
           </div>
 
-          <button type="button" className="alert premium-alert" onClick={onOpenInventory}>
+          <button type="button" className="alert premium-alert action-row-card" onClick={onOpenInventory}>
             <span className={`alert-icon ${data.lowStock.length ? 'orange' : 'blue'}`}>
-              <AlertTriangle size={15} />
+              <AlertTriangle size={16} />
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <b>{data.lowStock.length} product{data.lowStock.length === 1 ? '' : 's'} low in stock</b>
               <small>{data.lowStock[0] ? `${data.lowStock[0].name} (${data.lowStock[0].stock_quantity} left)` : 'All products are above minimum stock'}</small>
             </div>
-            <ChevronRight size={16} />
+            <span className="round-plus-btn"><Plus size={15} /></span>
           </button>
 
           {data.lowStock.length > 0 && (
@@ -155,9 +201,9 @@ export function DashboardPanel({
             </div>
           )}
 
-          <button type="button" className="alert premium-alert" onClick={onOpenInventory}>
+          <button type="button" className="alert premium-alert action-row-card" onClick={onOpenInventory}>
             <span className={`alert-icon ${expiredCount ? 'red' : data.expiringBatches.length ? 'orange' : 'blue'}`}>
-              <Clock size={15} />
+              <Clock size={16} />
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <b>{data.expiringBatches.length} batch{data.expiringBatches.length === 1 ? '' : 'es'} expiring within 30 days</b>
@@ -167,7 +213,7 @@ export function DashboardPanel({
                   : 'No expiring batches recorded'}
               </small>
             </div>
-            <ChevronRight size={16} />
+            <span className="round-plus-btn"><Plus size={15} /></span>
           </button>
         </section>
       </div>
@@ -198,7 +244,7 @@ export function DashboardPanel({
             <div className="bill-slider">
               {data.recentBills.map((bill) => (
                 <button type="button" className="bill bill-btn" key={bill.id} onClick={() => onOpenBill?.(bill)}>
-                  <span className="receipt">{bill.status === 'returned' ? <RotateCcw size={15} /> : '▤'}</span>
+                  <span className="receipt">{bill.status === 'returned' ? <RotateCcw size={15} /> : <ReceiptText size={15} />}</span>
                   <span>
                     <b>#{bill.receipt_number}</b>
                     <small>
@@ -215,32 +261,5 @@ export function DashboardPanel({
         </section>
       </div>
     </div>
-  );
-}
-
-function Stat({
-  icon,
-  label,
-  value,
-  change,
-  tone,
-  isReturn,
-}: {
-  icon: string;
-  label: string;
-  value: string;
-  change: string;
-  tone: 'green' | 'blue' | 'amber' | 'purple' | 'rose';
-  isReturn?: boolean;
-}) {
-  return (
-    <section className={`stat premium-stat tone-${tone} ${isReturn ? 'stat-return' : ''}`}>
-      <span>{icon}</span>
-      <div>
-        <small>{label}</small>
-        <b>{value}</b>
-        <em><ArrowUpRight size={12} /> {change}</em>
-      </div>
-    </section>
   );
 }

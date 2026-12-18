@@ -247,3 +247,129 @@
   .content.is-pos-tab .pos-sheet-body{display:block;position:relative;z-index:3;margin-top:-18px;background:#fff;border-radius:22px 22px 0 0;padding:16px 13px 14px;border-top:1px solid var(--line);box-shadow:0 -8px 24px rgba(15,23,42,0.12)}
   .content.is-pos-tab .cart{margin:12px 12px 0;width:calc(100% - 24px)}
 }
+
+/* Unified Soft-Rounded Card Design (FrameX Green Theme) */
+.stat,.chart-card,.alerts,.table-card,.product-panel,.cart,.premium-card{
+  border-radius:20px;
+  border:1px solid #e6edf4;
+  box-shadow:0 8px 26px rgba(20,33,58,.055);
+}
+.ledger-row,.report-bill,.bill-slider .bill,.pos-product-card{
+  border-radius:16px!important;
+  border:1px solid #e8eff6!important;
+  background:#fff!important;
+  box-shadow:0 4px 14px rgba(20,33,58,.04);
+  margin-bottom:8px;
+}
+.ledger-row,.report-bill{padding:13px 14px;border-top:1px solid #e8eff6!important}
+.dash-hero-card{
+  position:relative;
+  overflow:hidden;
+  border-radius:24px;
+  padding:24px;
+  color:#fff;
+  background:linear-gradient(135deg,#067a2e 0%,#08a83f 56%,#16ba4e 100%);
+  box-shadow:0 16px 36px rgba(8,168,63,.24);
+  display:grid;
+  gap:18px;
+}
+.dash-hero-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.dash-hero-main{position:relative;z-index:2;display:grid;gap:4px}
+.dash-hero-main h2{font-family:Manrope,sans-serif;font-size:26px;font-weight:800;margin:0;letter-spacing:-.5px}
+.dash-hero-date{margin:0 0 10px;font-size:13px;color:rgba(255,255,255,.82);font-weight:500}
+.dash-hero-pill{
+  width:max-content;
+  font-size:11px;
+  font-weight:700;
+  padding:4px 11px;
+  border-radius:999px;
+  background:rgba(255,255,255,.18);
+  border:1px solid rgba(255,255,255,.2);
+  margin-bottom:2px;
+}
+.dash-hero-amount{font-family:Manrope,sans-serif;font-size:36px;font-weight:800;letter-spacing:-1px;line-height:1.08}
+.dash-hero-avg{font-size:12.5px;color:rgba(255,255,255,.88);font-weight:600;margin-top:2px}
+.dash-hero-art{width:170px;flex-shrink:0;align-self:center;opacity:.95}
+.dash-hero-art svg{width:100%;height:auto;display:block}
+.hero-mini-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;position:relative;z-index:2}
+.hero-mini-stat{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  background:rgba(255,255,255,.14);
+  border:1px solid rgba(255,255,255,.2);
+  border-radius:15px;
+  padding:11px 12px;
+  min-width:0;
+}
+.hero-mini-ico{
+  width:34px;
+  height:34px;
+  border-radius:10px;
+  background:rgba(255,255,255,.18);
+  display:grid;
+  place-items:center;
+  flex-shrink:0;
+}
+.hero-mini-stat>div{min-width:0}
+.hero-mini-stat small{display:block;font-size:11px;color:rgba(255,255,255,.82);font-weight:600}
+.hero-mini-stat b{display:block;font-family:Manrope,sans-serif;font-size:15px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.quick-actions-wrap{display:grid;gap:12px}
+.quick-actions-heading{font-family:Manrope,sans-serif;font-size:15px;font-weight:800;color:var(--ink)}
+.quick-actions-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.quick-action-tile{
+  display:grid;
+  justify-items:center;
+  gap:8px;
+  padding:14px 8px;
+  border-radius:18px;
+  background:#fff;
+  border:1px solid #e6edf4;
+  box-shadow:0 6px 20px rgba(20,33,58,.05);
+  transition:transform .15s ease,border-color .15s ease;
+}
+.quick-action-tile:hover{transform:translateY(-2px);border-color:#a5deb8}
+.quick-action-tile span{
+  width:46px;
+  height:46px;
+  border-radius:14px;
+  background:#edfbf1;
+  color:var(--green);
+  display:grid;
+  place-items:center;
+}
+.quick-action-tile small{font-size:12px;font-weight:700;color:var(--ink);text-align:center}
+
+.action-row-card{
+  width:100%;
+  text-align:left;
+  border-radius:16px!important;
+  border:1px solid #e8eff6!important;
+  background:#fff;
+  padding:13px 14px!important;
+  margin-top:10px;
+  box-shadow:0 4px 14px rgba(20,33,58,.04);
+}
+.round-plus-btn{
+  width:34px!important;
+  height:34px!important;
+  border-radius:50%!important;
+  background:var(--green)!important;
+  color:#fff!important;
+  display:grid;
+  place-items:center;
+  flex-shrink:0;
+  margin-left:auto;
+  box-shadow:0 6px 14px rgba(8,168,63,.25);
+}
+@media(max-width:720px){
+  .dash-hero-card{padding:20px 18px;border-radius:22px}
+  .dash-hero-amount{font-size:31px}
+  .dash-hero-art{width:118px}
+  .hero-mini-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .quick-actions-grid{gap:9px}
+  .quick-action-tile{padding:11px 4px;border-radius:16px}
+  .quick-action-tile span{width:42px;height:42px;border-radius:13px}
+  .quick-action-tile small{font-size:11px}
+}
