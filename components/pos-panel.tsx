@@ -1009,86 +1009,81 @@ export function PosPanel({
           {message && <p className="pos-message">{message}</p>}
 
           <div className="pos-category-bar">
-            {brands.length > 0 && (
-              <div className="pos-filter-first">
-                <b>Brands</b>
-                <div className="pos-category-carousel" aria-label="Brands">
+            <div className="pos-browse-head">
+              <div className="pos-browse-title">
+                <b>{activeBrand ? `${activeBrand === '__loose__' ? 'Loose' : activeBrand} Categories` : 'Categories'}</b>
+                {(activeBrand || activeCategory || activeSubcategory) && (
                   <button
                     type="button"
-                    className={`pos-brand-pill ${!activeBrand ? 'active' : ''}`}
-                    onClick={() => { setActiveBrand(''); setQuery(''); }}
-                  >
-                    All
-                  </button>
-                  {brands.map((brand) => (
-                    <button
-                      key={brand}
-                      type="button"
-                      className={`pos-brand-pill ${activeBrand === brand ? 'active' : ''}`}
-                      onClick={() => {
-                        const nextBrand = activeBrand === brand ? '' : brand;
-                        setActiveBrand(nextBrand);
-                        setActiveCategory('');
-                        setActiveSubcategory('');
-                        setQuery('');
-                      }}
-                    >
-                      {brand}
-                    </button>
-                  ))}
-                  {hasUnbrandedInStock && (
-                    <button
-                      type="button"
-                      className={`pos-brand-pill ${activeBrand === '__loose__' ? 'active' : ''}`}
-                      onClick={() => {
-                        const nextBrand = activeBrand === '__loose__' ? '' : '__loose__';
-                        setActiveBrand(nextBrand);
-                        setActiveCategory('');
-                        setActiveSubcategory('');
-                        setQuery('');
-                      }}
-                    >
-                      Loose / Unbranded
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className={brands.length > 0 ? 'pos-filter-sub' : ''}>
-              <b>{activeBrand ? `${activeBrand === '__loose__' ? 'Loose' : activeBrand} Categories` : 'Categories'}</b>
-              <div className="pos-category-carousel" aria-label="Product categories">
-                {activeBrand && (
-                  <button
-                    type="button"
-                    className={!activeCategory ? 'active' : ''}
-                    onClick={() => { setActiveCategory(''); setActiveSubcategory(''); setQuery(''); }}
-                  >
-                    All {activeBrand === '__loose__' ? 'Loose' : activeBrand}
-                  </button>
-                )}
-                {categories.map((category) => (
-                  <button
-                    key={category}
-                    type="button"
-                    className={activeCategory === category ? 'active' : ''}
+                    className="pos-clear-filter"
                     onClick={() => {
-                      const next = activeCategory === category ? '' : category;
-                      setActiveCategory(next);
+                      setActiveBrand('');
+                      setActiveCategory('');
                       setActiveSubcategory('');
                       setQuery('');
                     }}
                   >
-                    {category}
+                    Clear
                   </button>
-                ))}
+                )}
               </div>
+              {brands.length > 0 && (
+                <label className={`pos-brand-picker ${activeBrand ? 'active' : ''}`}>
+                  <span>Brand</span>
+                  <select
+                    aria-label="Filter by brand"
+                    value={activeBrand}
+                    onChange={(e) => {
+                      setActiveBrand(e.target.value);
+                      setActiveCategory('');
+                      setActiveSubcategory('');
+                      setQuery('');
+                    }}
+                  >
+                    <option value="">All brands</option>
+                    {brands.map((brand) => (
+                      <option key={brand} value={brand}>{brand}</option>
+                    ))}
+                    {hasUnbrandedInStock && <option value="__loose__">Loose / Unbranded</option>}
+                  </select>
+                </label>
+              )}
+            </div>
+
+            <div className="pos-category-carousel" aria-label="Product categories">
+              {activeBrand && (
+                <button
+                  type="button"
+                  className={!activeCategory ? 'active' : ''}
+                  onClick={() => { setActiveCategory(''); setActiveSubcategory(''); setQuery(''); }}
+                >
+                  All {activeBrand === '__loose__' ? 'Loose' : activeBrand}
+                </button>
+              )}
+              {categories.map((category) => (
+                <button
+                  key={category}
+                  type="button"
+                  className={activeCategory === category ? 'active' : ''}
+                  onClick={() => {
+                    const next = activeCategory === category ? '' : category;
+                    setActiveCategory(next);
+                    setActiveSubcategory('');
+                    setQuery('');
+                  }}
+                >
+                  {category}
+                </button>
+              ))}
+              {!categories.length && (
+                <span className="pos-cat-empty">No categories yet</span>
+              )}
             </div>
 
             {subcategories.length > 0 && (
-              <div className="pos-filter-sub">
-                <span>Subcategory</span>
-                <div className="pos-category-carousel" aria-label="Subcategories">
+              <div className="pos-subcat-box">
+                <span className="pos-subcat-label">Subcategory</span>
+                <div className="pos-category-carousel pos-subcat-carousel" aria-label="Subcategories">
                   <button
                     type="button"
                     className={!activeSubcategory ? 'active' : ''}
