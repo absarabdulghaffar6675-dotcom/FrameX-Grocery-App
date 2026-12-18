@@ -1,5 +1,5 @@
 'use client';
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, Sparkles } from 'lucide-react';
 import { BarcodeScannerModal } from './barcode-scanner-modal';
 import { BarcodeLabelModal } from './barcode-label-modal';
@@ -57,6 +57,13 @@ export function ProductsPanel({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [restockId, setRestockId] = useState<string | null>(null);
   const [restockQty, setRestockQty] = useState('1');
+  const editorRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (showEditor && typeof window !== 'undefined' && window.innerWidth <= 850) {
+      editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [showEditor, editingId]);
 
   useEffect(() => {
     if (initialBarcode && !editingId) {
@@ -397,7 +404,7 @@ export function ProductsPanel({
         </div>
         )}
       </section>
-      {showEditor && <aside className={styles.card}>
+      {showEditor && <aside ref={editorRef} className={styles.card}>
         <div className={styles.editorHead}>
           <div>
             <p className="eyebrow">{editingId ? 'EDIT PRODUCT' : 'ADD PRODUCT'}</p>
@@ -513,9 +520,9 @@ export function ProductsPanel({
           </div>
           <label>
             <span>Barcode <small style={{ fontWeight: 400, color: '#7c899c' }}>(auto-generated if blank)</small></span>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div className={styles.barcodeRow}>
               <input
-                style={{ flex: 1, minWidth: 0 }}
+                className={styles.barcodeInput}
                 value={form.barcode}
                 onChange={(event) => setForm({ ...form, barcode: event.target.value })}
                 placeholder="Scan or leave blank to auto-generate"
