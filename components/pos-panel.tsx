@@ -24,6 +24,9 @@ export function PosPanel({
   onCustomerAdded,
   onProductAdded,
   onBack,
+  editingSale = null,
+  onCancelEdit,
+  onEdited,
   ready = true,
   online = true,
 }: {
@@ -38,6 +41,9 @@ export function PosPanel({
   onCustomerAdded: () => Promise<void> | void;
   onProductAdded: () => Promise<void> | void;
   onBack?: () => void;
+  editingSale?: Sale | null;
+  onCancelEdit?: () => void;
+  onEdited?: (sale: Sale, receiptPayload: ReceiptPayload) => Promise<void> | void;
   ready?: boolean;
   online?: boolean;
 }) {
@@ -107,6 +113,17 @@ export function PosPanel({
     const rate = receiptRate(line);
     return `${money(rate.price, currency)}${rate.unit ? `/${rate.unit}` : ''}`;
   }
+
+  useEffect(() => {
+    if (!editingSale) return;
+    setMethod((methods.includes(editingSale.payment_method as (typeof methods)[number]) ? editingSale.payment_method : 'Cash') as (typeof methods)[number]);
+    setDiscountType('flat');
+    setDiscountInput(editingSale.discount > 0 ? String(editingSale.discount) : '');
+    setCustomerId(editingSale.customer_id ?? '');
+    setPartialCredit(editingSale.payment_method !== 'Credit' && editingSale.credit_amount > 0 ? String(editingSale.credit_amount) : '');
+    setCashGivenInput('');
+    setMessage('');
+  }, [editingSale]);
 
   useEffect(() => {
     if (method === 'Credit' && !customerId && customers.length === 1) {
@@ -379,7 +396,7 @@ export function PosPanel({
 
   async function complete() {
     if (!ready || !shop) return;
-    if (!cart.length) {
+    if (!cart.length && !editingSale) {
       setMessage('Add products before completing a sale.');
       return;
     }
@@ -516,6 +533,60 @@ export function PosPanel({
       });
     };
 
+    if (editingSale) {
+      if (!online || !supabase) {
+        setMessage('Reconnect to the internet to update an existing receipt and sync inventory.');
+        return;
+      }
+      setBusy(true);
+      setMessage('');
+      const { data, error } = await supabase.rpc('edit_sale', {
+        p_sale_id: editingSale.id,
+        p_items: cart.map((line) => ({ product_id: line.id, quantity: storedQuantity(line) })),
+        p_payment_method: method,
+        p_discount: totals.discount,
+        p_tax: totals.tax,
+        p_customer_id: resolvedCustomerId || null,
+        p_credit_amount: creditAmount,
+      });
+      setBusy(false);
+      if (error) {
+        if (error.message.toLowerCase().includes('edit_sale')) {
+          setMessage('Run supabase/migrations/012_edit_sale.sql in Supabase SQL Editor first to update receipts in place.');
+        } else {
+          setMessage(error.message);
+        }
+        return;
+      }
+      const updatedSale = data as Sale;
+      setCart([]);
+      setAmountInputs({});
+      setDiscountInput('');
+      setPartialCredit('');
+      setCashGivenInput('');
+      setCustomerId('');
+      setCustomerDraft({ name: '', phone: '' });
+      setSaveToKhata(false);
+      setShowCustomerBox(false);
+      setMethod('Cash');
+
+      const payload: ReceiptPayload = {
+        shop,
+        sale: updatedSale,
+        items: itemsSnapshot,
+        customerName: resolvedCustomerName,
+        customerPhone: resolvedCustomerPhone,
+        cashGiven: checkoutCash.cashGiven || undefined,
+        changeDue: checkoutCash.cashGiven ? checkoutCash.changeDue : undefined,
+      };
+      if (onEdited) {
+        await onEdited(updatedSale, payload);
+      } else {
+        await onSold(updatedSale, payload);
+      }
+      return;
+    }
+
     if (!online || !supabase) {
       await saveAsOfflineSale();
       return;
@@ -617,7 +688,7 @@ export function PosPanel({
                   <b>{product.name}</b>
                   <small>{money(product.sale_price, currency)} · {product.stock_quantity} {product.unit} in stock{product.barcode ? ` · ${product.barcode}` : ''}</small>
                 </div>
-                <Plus size={19} />
+                <span className="round-plus-btn pos-add-pill"><Plus size={16} /></span>
               </button>
             )) : <p className="empty-copy">{query ? 'No in-stock products match your search.' : activeCategory ? 'No in-stock items in this category.' : 'Choose a category above, search by name, or scan a barcode.'}</p>}
             </div>
@@ -626,19 +697,47 @@ export function PosPanel({
       </section>
 
       <aside className="cart">
-        <div className="cart-top">
-          <div>
-            <b>Current bill</b>
-            <small>{cart.length} item{cart.length === 1 ? '' : 's'}{cart.length ? ` · ${cartQuantityLabel}` : ''}</small>
+        <div className="pos-bill-hero">
+          {editingSale && (
+            <div className="edit-bill-banner">
+              <span>Editing #{editingSale.receipt_number}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCart([]);
+                  setAmountInputs({});
+                  setDiscountInput('');
+                  setPartialCredit('');
+                  setCashGivenInput('');
+                  setCustomerId('');
+                  setMethod('Cash');
+                  onCancelEdit?.();
+                }}
+              >
+                Cancel edit
+              </button>
+            </div>
+          )}
+          <div className="cart-top">
+            <div>
+              <b>Current bill</b>
+              <small>{cart.length} item{cart.length === 1 ? '' : 's'}{cart.length ? ` · ${cartQuantityLabel}` : ''}</small>
+            </div>
+            <div style={{ display: 'flex', gap: 7, alignItems: 'center' }}>
+              <button type="button" className="hold-btn" onClick={() => setShowHeld(true)}>
+                <PlayCircle size={14} /> Held ({heldBills.length})
+              </button>
+              <button type="button" className="hold-btn" onClick={holdCurrentBill} disabled={busy || !cart.length}>
+                <PauseCircle size={14} /> Hold
+              </button>
+              <button type="button" className="bill-clear-btn" onClick={() => { setCart([]); setAmountInputs({}); }} title="Clear bill">
+                <Trash2 size={15} />
+              </button>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <button type="button" className="hold-btn" onClick={() => setShowHeld(true)}>
-              <PlayCircle size={15} /> Held ({heldBills.length})
-            </button>
-            <button type="button" className="hold-btn" onClick={holdCurrentBill} disabled={busy || !cart.length}>
-              <PauseCircle size={15} /> Hold
-            </button>
-            <button type="button" onClick={() => { setCart([]); setAmountInputs({}); }}><Trash2 size={17} /> Clear</button>
+          <div className="pos-bill-hero-total">
+            <span>Total payable</span>
+            <b>{money(totals.total, currency)}</b>
           </div>
         </div>
 
@@ -808,7 +907,15 @@ export function PosPanel({
           )}
 
           <button onClick={complete} className="complete" type="button" disabled={busy}>
-            <CreditCard size={20} /> {busy ? 'Saving…' : online ? 'Complete sale' : 'Save offline bill'} <b>{money(totals.total, currency)}</b>
+            <CreditCard size={20} />{' '}
+            {busy
+              ? 'Saving…'
+              : editingSale
+                ? `Update #${editingSale.receipt_number}`
+                : online
+                  ? 'Complete sale'
+                  : 'Save offline bill'}{' '}
+            <b>{money(totals.total, currency)}</b>
           </button>
         </div>
       </aside>

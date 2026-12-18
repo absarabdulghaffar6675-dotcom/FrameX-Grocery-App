@@ -1,6 +1,6 @@
 'use client';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, RotateCcw, ReceiptText, Trash2, X } from 'lucide-react';
+import { BarChart3, Download, ReceiptText, RotateCcw, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
 import { buildCsv, buildExcelWorkbookXml, downloadTextFile } from '../lib/export';
 import { daysAgo, money, todayIsoDate } from '../lib/format';
 import { loadExpenses, loadReturnItemsForSales, loadSaleItems, loadSales } from '../lib/shop';
@@ -279,12 +279,43 @@ export function ReportsPanel({
 
       {message && <p className="pos-message">{message}</p>}
 
-      <div className="stats">
-        <section className="stat"><span>₨</span><div><small>Net sales</small><b>{money(summary.netSales, shop.currency)}</b><em>{summary.activeBills} active orders</em></div></section>
-        <section className="stat"><span>◈</span><div><small>Gross profit</small><b>{money(summary.netProfit + summary.totalExpenses, shop.currency)}</b><em>Net after returns</em></div></section>
-        <section className="stat stat-return"><span>↺</span><div><small>Returns</small><b>{money(summary.totalReturns, shop.currency)}</b><em>{summary.returnedOrders} full · {summary.partialReturnedOrders} partial</em></div></section>
-        <section className="stat"><span>⇣</span><div><small>Shop expenses</small><b>{money(summary.totalExpenses, shop.currency)}</b><em>{expenses.length} entries</em></div></section>
-        <section className="stat"><span>✓</span><div><small>Net profit</small><b>{money(summary.netProfit, shop.currency)}</b><em>After expenses & returns</em></div></section>
+      <div className="dash-hero-card">
+        <div className="dash-hero-top">
+          <div className="dash-hero-main">
+            <h2>{range === 'today' ? 'Today’s Report' : range === '7d' ? 'Last 7 Days' : range === '30d' ? 'Last 30 Days' : effectiveRange.from === effectiveRange.to ? effectiveRange.from : `${effectiveRange.from} → ${effectiveRange.to}`}</h2>
+            <p className="dash-hero-date">Sales, profit, returns &amp; expenses summary</p>
+            <span className="dash-hero-pill">Net sales</span>
+            <strong className="dash-hero-amount">{money(summary.netSales, shop.currency)}</strong>
+            <span className="dash-hero-avg">{summary.activeBills} active orders · {expenses.length} expense entries</span>
+          </div>
+          <div className="dash-hero-art" aria-hidden="true">
+            <svg viewBox="0 0 180 140" fill="none">
+              <rect x="34" y="24" width="112" height="92" rx="14" fill="rgba(255,255,255,0.16)" />
+              <rect x="52" y="76" width="16" height="28" rx="4" fill="rgba(255,255,255,0.34)" />
+              <rect x="76" y="58" width="16" height="46" rx="4" fill="rgba(255,255,255,0.38)" />
+              <rect x="100" y="42" width="16" height="62" rx="4" fill="rgba(255,255,255,0.45)" />
+              <circle cx="132" cy="40" r="14" fill="rgba(255,255,255,0.25)" />
+            </svg>
+          </div>
+        </div>
+        <div className="hero-mini-grid">
+          <div className="hero-mini-stat">
+            <span className="hero-mini-ico"><TrendingUp size={16} /></span>
+            <div><small>Gross profit</small><b>{money(summary.netProfit + summary.totalExpenses, shop.currency)}</b></div>
+          </div>
+          <div className="hero-mini-stat">
+            <span className="hero-mini-ico"><BarChart3 size={16} /></span>
+            <div><small>Net profit</small><b>{money(summary.netProfit, shop.currency)}</b></div>
+          </div>
+          <div className="hero-mini-stat">
+            <span className="hero-mini-ico"><RotateCcw size={16} /></span>
+            <div><small>Returns ({summary.returnedOrders + summary.partialReturnedOrders})</small><b>{money(summary.totalReturns, shop.currency)}</b></div>
+          </div>
+          <div className="hero-mini-stat">
+            <span className="hero-mini-ico"><Wallet size={16} /></span>
+            <div><small>Expenses</small><b>{money(summary.totalExpenses, shop.currency)}</b></div>
+          </div>
+        </div>
       </div>
 
       <div className="panel-split">
@@ -300,15 +331,20 @@ export function ReportsPanel({
           </div>
           <div className="report-bills-scroll">
           {filteredSales.length ? filteredSales.map((s) => (
-            <div key={s.id} className="report-bill">
-              <div>
+            <div key={s.id} className="report-bill report-card-row">
+              <span className={`alert-icon ${s.status === 'returned' ? 'red' : 'blue'}`}>
+                {s.status === 'returned' ? <RotateCcw size={15} /> : <ReceiptText size={15} />}
+              </span>
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <b>#{s.receipt_number}</b>
                 <small>{new Date(s.created_at).toLocaleString()} · {s.payment_method}{s.offline ? ' · Offline (pending sync)' : s.status !== 'completed' ? ` · ${s.status}` : ''}</small>
               </div>
               <b>{money(s.total - s.returned_amount, shop.currency)}</b>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button type="button" className="mini-btn" onClick={() => viewReceipt(s)}><ReceiptText size={14} /> Receipt</button>
-                <button type="button" className="mini-btn" onClick={() => onEditSale(s)}>Edit</button>
+                {!s.offline && s.status !== 'returned' && (s.returned_amount ?? 0) <= 0 && (
+                  <button type="button" className="mini-btn" onClick={() => onEditSale(s)}>Edit</button>
+                )}
                 {!s.offline && s.status !== 'returned' && (
                   <button type="button" className="mini-btn warn" onClick={() => openReturn(s)}><RotateCcw size={14} /> Return</button>
                 )}
@@ -343,8 +379,9 @@ export function ReportsPanel({
           </form>
           <div className="report-bills-scroll" style={{ maxHeight: 260 }}>
           {expenses.length ? expenses.map((ex) => (
-            <div key={ex.id} className="report-bill">
-              <div>
+            <div key={ex.id} className="report-bill report-card-row">
+              <span className="alert-icon orange"><Wallet size={15} /></span>
+              <div style={{ flex: 1, minWidth: 0 }}>
                 <b>{ex.title}</b>
                 <small>{ex.expense_date} · {ex.category}{ex.note ? ` · ${ex.note}` : ''}</small>
               </div>

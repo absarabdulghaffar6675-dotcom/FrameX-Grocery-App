@@ -84,6 +84,7 @@ export default function Home() {
   const [receiptToast, setReceiptToast] = useState('');
   const [activeReceipt, setActiveReceipt] = useState<ReceiptPayload | null>(null);
   const [receiptCart, setReceiptCart] = useState<CartLine[]>([]);
+  const [editingSale, setEditingSale] = useState<Sale | null>(null);
   const [online, setOnline] = useState(true);
   const [queuedCount, setQueuedCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -232,6 +233,50 @@ export default function Home() {
         : `Receipt #${sale.receipt_number} saved.`,
     );
     await refresh();
+  }
+
+  async function onEdited(sale: Sale, payload: ReceiptPayload) {
+    setEditingSale(null);
+    setActiveReceipt(payload);
+    setReceiptToast(`Receipt #${sale.receipt_number} updated and inventory synced.`);
+    await refresh();
+  }
+
+  async function startEditSale(sale: Sale) {
+    if (!shop) return;
+    if (sale.offline) {
+      setMessage('Sync this offline bill online first before editing it.');
+      return;
+    }
+    if ((sale.returned_amount ?? 0) > 0 || sale.status === 'returned') {
+      setMessage('This receipt already has recorded returns. Use Return instead.');
+      return;
+    }
+    const items = await loadSaleItems(sale.id);
+    const editLines = items.flatMap((item) => {
+      const current = products.find((product) => product.id === item.product_id);
+      if (!current) return [];
+      return [{
+        id: current.id,
+        name: current.name,
+        price: current.sale_price,
+        purchase: current.purchase_price,
+        qty: item.quantity,
+        stock: current.stock_quantity + item.quantity,
+        unit: current.unit,
+        tone: productTone(current.name),
+        image_url: current.image_url,
+      }];
+    });
+    if (!editLines.length) {
+      setMessage('None of the products on this receipt exist in the current catalogue.');
+      return;
+    }
+    setMessage('');
+    setCart(editLines);
+    setEditingSale(sale);
+    setTab('POS Billing');
+    setReceiptToast(`Editing #${sale.receipt_number}. Removed items return to inventory automatically.`);
   }
 
   async function openRecentBill(sale: Sale) {
@@ -412,6 +457,9 @@ export default function Home() {
             onCustomerAdded={refresh}
             onProductAdded={refresh}
             onBack={() => setTab('Dashboard')}
+            editingSale={editingSale}
+            onCancelEdit={() => setEditingSale(null)}
+            onEdited={onEdited}
             ready={Boolean(shop)}
             online={online}
           />
@@ -436,7 +484,7 @@ export default function Home() {
             products={products}
             customers={customers}
             onOpenReceipt={setActiveReceipt}
-            onEditSale={openRecentBill}
+            onEditSale={startEditSale}
             onRefreshShop={refresh}
           />
         )}
