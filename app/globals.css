@@ -48,8 +48,8 @@
 .bt-btn:disabled{opacity:.5;cursor:not-allowed}
 .panel-split{display:grid;grid-template-columns:1.5fr 1fr;gap:18px;align-items:start}
 .stack-form{display:grid;gap:11px}
-.stack-form label{display:grid;gap:5px;font-size:12px;font-weight:700;color:#45546d}
-.stack-form input,.stack-form select{border:1px solid #dce3eb;border-radius:8px;padding:10px;background:#fff;width:100%}
+.stack-form label{display:grid;gap:5px;font-size:12px;font-weight:700;color:#45546d;min-width:0}
+.stack-form input,.stack-form select{border:1px solid #dce3eb;border-radius:8px;padding:10px;background:#fff;width:100%;min-width:0}
 .check-label{display:flex!important;align-items:center;gap:9px;cursor:pointer}
 .check-label input{width:auto!important}
 .two-col{display:grid;grid-template-columns:1fr 1fr;gap:10px}

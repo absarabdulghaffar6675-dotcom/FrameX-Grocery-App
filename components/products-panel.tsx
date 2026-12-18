@@ -4,6 +4,7 @@ import { Camera, Sparkles } from 'lucide-react';
 import { BarcodeScannerModal } from './barcode-scanner-modal';
 import { BarcodeLabelModal } from './barcode-label-modal';
 import { generateEan13Barcode } from '../lib/barcode';
+import { PRODUCT_UNITS, uploadProductImage } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { Category, Product, StockMovement } from '../lib/types';
 import styles from '../app/products/products.module.css';
@@ -22,7 +23,7 @@ const blank = {
   expiry_date: '',
 };
 
-const units = ['piece', 'pack', 'kg', 'gram', 'liter', 'milliliter'];
+const units = PRODUCT_UNITS;
 
 export function ProductsPanel({
   shopId,
@@ -122,16 +123,13 @@ export function ProductsPanel({
 
     let imageUrl = form.image_url || null;
     if (imageFile && shopId) {
-      const safe = imageFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const path = `${shopId}/products/${crypto.randomUUID()}-${safe}`;
-      const upload = await supabase.storage.from('shop-assets').upload(path, imageFile, { upsert: true });
-      if (upload.error) {
+      const uploaded = await uploadProductImage(shopId, imageFile);
+      if (uploaded.error) {
         setBusy(false);
-        setMessage(`Image upload failed: ${upload.error.message}`);
+        setMessage(uploaded.error);
         return;
       }
-      const { data: pub } = supabase.storage.from('shop-assets').getPublicUrl(path);
-      imageUrl = pub.publicUrl;
+      imageUrl = uploaded.url ?? null;
     }
 
     const trimmedBarcode = form.barcode.trim();

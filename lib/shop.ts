@@ -508,6 +508,18 @@ function dashboardFromSales(
   };
 }
 
+export const PRODUCT_UNITS = ['piece', 'pack', 'kg', 'gram', 'liter', 'milliliter'] as const;
+
+export async function uploadProductImage(shopId: string, file: File): Promise<{ url?: string; error?: string }> {
+  if (!supabase) return { error: 'Supabase is not configured.' };
+  const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const path = `${shopId}/products/${crypto.randomUUID()}-${safe}`;
+  const upload = await supabase.storage.from('shop-assets').upload(path, file, { upsert: true });
+  if (upload.error) return { error: `Image upload failed: ${upload.error.message}` };
+  const { data: pub } = supabase.storage.from('shop-assets').getPublicUrl(path);
+  return { url: pub.publicUrl };
+}
+
 export function toCartProduct(product: Product, rateMode: 'retail' | 'wholesale' = 'retail') {
   const wholesale = Number(product.wholesale_price ?? 0);
   const useWholesale = rateMode === 'wholesale' && wholesale > 0;

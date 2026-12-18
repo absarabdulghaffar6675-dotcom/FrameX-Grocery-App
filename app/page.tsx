@@ -465,6 +465,7 @@ export default function Home() {
             key={shop.shopId}
             shop={shop}
             products={products}
+            productCategories={categories}
             customers={customers}
             heldBills={heldBills}
             cart={cart}

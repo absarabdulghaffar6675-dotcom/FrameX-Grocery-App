@@ -1,20 +1,36 @@
 'use client';
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CreditCard, Minus, PauseCircle, PlayCircle, Plus, Search, Trash2, UserRound, X } from 'lucide-react';
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CreditCard, Minus, PauseCircle, PlayCircle, Plus, Search, Sparkles, Trash2, UserRound, X } from 'lucide-react';
 import { InlineBarcodeScanner, type InlineScanOutcome } from './inline-barcode-scanner';
+import { generateEan13Barcode } from '../lib/barcode';
 import { money, productTone } from '../lib/format';
 import { computeCartTotals, computeCashChange, type DiscountType } from '../lib/pos-math';
 import { enqueueOfflineSale, getNextOfflineReceiptNumber } from '../lib/offline-queue';
-import { toCartProduct } from '../lib/shop';
+import { PRODUCT_UNITS, toCartProduct, uploadProductImage } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { ReceiptPayload } from '../lib/printer';
-import type { CartLine, Customer, HeldBill, Product, Sale, ShopContext } from '../lib/types';
+import type { CartLine, Category, Customer, HeldBill, Product, Sale, ShopContext } from '../lib/types';
+
+type QuickAddDraft = {
+  name: string;
+  sale_price: string;
+  wholesale_price: string;
+  purchase_price: string;
+  expiry_date: string;
+  stock_quantity: string;
+  minimum_stock: string;
+  barcode: string;
+  unit: string;
+  category_id: string;
+  new_category: string;
+};
 
 const methods = ['Cash', 'Card', 'JazzCash', 'Credit'] as const;
 
 export function PosPanel({
   shop,
   products,
+  productCategories = [],
   customers,
   heldBills,
   cart,
@@ -32,6 +48,7 @@ export function PosPanel({
 }: {
   shop: ShopContext | null;
   products: Product[];
+  productCategories?: Category[];
   customers: Customer[];
   heldBills: HeldBill[];
   cart: CartLine[];
@@ -61,7 +78,9 @@ export function PosPanel({
   const [saveToKhata, setSaveToKhata] = useState(false);
   const [amountInputs, setAmountInputs] = useState<Record<string, string>>({});
   const [rateInputs, setRateInputs] = useState<Record<string, string>>({});
-  const [quickAdd, setQuickAdd] = useState<{ barcode: string; name: string; price: string; stock: string } | null>(null);
+  const [quickAdd, setQuickAdd] = useState<QuickAddDraft | null>(null);
+  const [quickImageFile, setQuickImageFile] = useState<File | null>(null);
+  const [quickAddError, setQuickAddError] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const gunBuffer = useRef('');
@@ -373,28 +392,83 @@ export function PosPanel({
     }));
   }
 
+  function openQuickAdd(code: string) {
+    setQuickAddError('');
+    setQuickImageFile(null);
+    setQuickAdd({
+      name: '',
+      sale_price: '',
+      wholesale_price: '',
+      purchase_price: '',
+      expiry_date: '',
+      stock_quantity: '10',
+      minimum_stock: '0',
+      barcode: code,
+      unit: 'piece',
+      category_id: '',
+      new_category: '',
+    });
+  }
+
   async function saveQuickProduct(e: FormEvent) {
     e.preventDefault();
     if (!supabase || !shop || !quickAdd) return;
     setBusy(true);
+    setQuickAddError('');
     setMessage('');
+
+    let resolvedCategoryId: string | null = quickAdd.category_id || null;
+    let resolvedCategoryName: string | null = productCategories.find((c) => c.id === quickAdd.category_id)?.name ?? null;
+    if (!resolvedCategoryId && quickAdd.new_category.trim()) {
+      const catInsert = await supabase
+        .from('categories')
+        .insert({ shop_id: shop.shopId, name: quickAdd.new_category.trim() })
+        .select('id,name')
+        .single();
+      if (catInsert.error) {
+        setBusy(false);
+        setQuickAddError(catInsert.error.message);
+        return;
+      }
+      resolvedCategoryId = catInsert.data.id;
+      resolvedCategoryName = catInsert.data.name;
+    }
+
+    let imageUrl: string | null = null;
+    if (quickImageFile) {
+      const uploaded = await uploadProductImage(shop.shopId, quickImageFile);
+      if (uploaded.error) {
+        setBusy(false);
+        setQuickAddError(uploaded.error);
+        return;
+      }
+      imageUrl = uploaded.url ?? null;
+    }
+
+    const resolvedBarcode = quickAdd.barcode.trim()
+      || generateEan13Barcode(products.map((p) => p.barcode));
+
     const { data, error } = await supabase
       .from('products')
       .insert({
         shop_id: shop.shopId,
+        category_id: resolvedCategoryId,
         name: quickAdd.name.trim(),
-        barcode: quickAdd.barcode.trim(),
-        sale_price: Number(quickAdd.price),
-        purchase_price: 0,
-        stock_quantity: Number(quickAdd.stock || 1),
-        minimum_stock: 0,
-        unit: 'piece',
+        barcode: resolvedBarcode,
+        sale_price: Number(quickAdd.sale_price),
+        wholesale_price: Number(quickAdd.wholesale_price || 0),
+        purchase_price: Number(quickAdd.purchase_price || 0),
+        stock_quantity: Number(quickAdd.stock_quantity || 0),
+        minimum_stock: Number(quickAdd.minimum_stock || 0),
+        unit: quickAdd.unit,
+        image_url: imageUrl,
+        expiry_date: quickAdd.expiry_date || null,
       })
-      .select('id,name,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url')
+      .select('id,name,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date')
       .single();
     setBusy(false);
     if (error) {
-      setMessage(error.message);
+      setQuickAddError(error.message);
       return;
     }
     const created: Product = {
@@ -408,10 +482,13 @@ export function PosPanel({
       minimum_stock: Number(data.minimum_stock),
       unit: data.unit,
       category_id: data.category_id,
-      category_name: null,
+      category_name: resolvedCategoryName,
       image_url: data.image_url ?? null,
+      expiry_date: data.expiry_date ?? null,
     };
     setQuickAdd(null);
+    setQuickImageFile(null);
+    setQuickAddError('');
     if (created.stock_quantity > 0) add(created);
     await onProductAdded();
   }
@@ -755,7 +832,7 @@ export function PosPanel({
       <section className="product-panel">
         <InlineBarcodeScanner
           onScan={handleCameraScan}
-          onQuickAddBarcode={(code) => setQuickAdd({ barcode: code, name: '', price: '', stock: '10' })}
+          onQuickAddBarcode={openQuickAdd}
           onBack={onBack}
           cartCount={cart.length}
           onTypeCode={() => {
@@ -1139,22 +1216,147 @@ export function PosPanel({
 
       {quickAdd && (
         <div className="modal" onClick={() => setQuickAdd(null)}>
-          <div className="scan-modal" style={{ textAlign: 'left', width: 'min(430px,100%)' }} onClick={(e) => e.stopPropagation()}>
+          <div
+            className="scan-modal"
+            style={{ textAlign: 'left', width: 'min(520px,100%)', maxHeight: '90vh', overflowY: 'auto' }}
+            onClick={(e) => e.stopPropagation()}
+          >
             <button className="close" type="button" onClick={() => setQuickAdd(null)}><X /></button>
             <p className="eyebrow">QUICK ADD PRODUCT</p>
-            <h2 style={{ margin: '4px 0 12px' }}>Barcode {quickAdd.barcode}</h2>
+            <h2 style={{ margin: '4px 0 12px' }}>Add to catalogue & bill</h2>
+            {quickAddError && <p className="pos-message" style={{ margin: '0 0 12px' }}>{quickAddError}</p>}
             <form className="stack-form" onSubmit={saveQuickProduct}>
               <label>Product name
-                <input required autoFocus placeholder="e.g. Rafhan Cornflour 275g" value={quickAdd.name} onChange={(e) => setQuickAdd({ ...quickAdd, name: e.target.value })} />
+                <input
+                  required
+                  autoFocus
+                  placeholder="e.g. Rafhan Cornflour 275g"
+                  value={quickAdd.name}
+                  onChange={(e) => setQuickAdd({ ...quickAdd, name: e.target.value })}
+                />
               </label>
+
               <div className="two-col">
-                <label>Sale price (Rs.)
-                  <input required type="number" min="0" step="0.01" placeholder="250" value={quickAdd.price} onChange={(e) => setQuickAdd({ ...quickAdd, price: e.target.value })} />
+                <label>Sale price (Retail)
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="250"
+                    value={quickAdd.sale_price}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, sale_price: e.target.value })}
+                  />
                 </label>
-                <label>Opening stock
-                  <input required type="number" min="1" step="0.001" value={quickAdd.stock} onChange={(e) => setQuickAdd({ ...quickAdd, stock: e.target.value })} />
+                <label>Wholesale rate
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="Optional"
+                    value={quickAdd.wholesale_price}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, wholesale_price: e.target.value })}
+                  />
                 </label>
               </div>
+
+              <div className="two-col">
+                <label>Purchase price
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0"
+                    value={quickAdd.purchase_price}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, purchase_price: e.target.value })}
+                  />
+                </label>
+                <label>Expiry date <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small>
+                  <input
+                    type="date"
+                    value={quickAdd.expiry_date}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, expiry_date: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <div className="two-col">
+                <label>Opening stock
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    value={quickAdd.stock_quantity}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, stock_quantity: e.target.value })}
+                  />
+                </label>
+                <label>Minimum stock
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    value={quickAdd.minimum_stock}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, minimum_stock: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <label>
+                <span>Barcode <small style={{ fontWeight: 400, color: '#7c899c' }}>(auto-generated if blank)</small></span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    style={{ flex: 1, minWidth: 0 }}
+                    placeholder="Scan or leave blank to auto-generate"
+                    value={quickAdd.barcode}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, barcode: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setQuickAdd({ ...quickAdd, barcode: generateEan13Barcode(products.map((p) => p.barcode)) })}
+                    title="Generate EAN-13 barcode"
+                    style={{ background: '#edfbf1', color: '#08a83f', padding: '0 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
+                  >
+                    <Sparkles size={13} /> Auto
+                  </button>
+                </div>
+              </label>
+
+              <div className="two-col">
+                <label>Unit
+                  <select value={quickAdd.unit} onChange={(e) => setQuickAdd({ ...quickAdd, unit: e.target.value })}>
+                    {PRODUCT_UNITS.map((unit) => <option key={unit}>{unit}</option>)}
+                  </select>
+                </label>
+                <label>Category
+                  <select
+                    value={quickAdd.category_id}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, category_id: e.target.value, new_category: '' })}
+                  >
+                    <option value="">Uncategorised</option>
+                    {productCategories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+              </div>
+
+              {!quickAdd.category_id && (
+                <label>Or create new category <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small>
+                  <input
+                    placeholder="e.g. Spices, Drinks"
+                    value={quickAdd.new_category}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, new_category: e.target.value })}
+                  />
+                </label>
+              )}
+
+              <label>Product photo (optional)
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => setQuickImageFile(e.target.files?.[0] ?? null)}
+                />
+              </label>
+
               <button type="submit" className="green wide" disabled={busy}>
                 {busy ? 'Saving…' : 'Save & add to bill'}
               </button>
