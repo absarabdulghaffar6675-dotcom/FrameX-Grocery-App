@@ -26,7 +26,9 @@
 .prodText b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prodText small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .avatar{width:34px;height:34px;border-radius:9px;background:#edfbf1;color:#08a83f;border:1px solid #ccebd5;display:grid;place-items:center;font-weight:800;font-size:14px;flex-shrink:0}
+.priceStack{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
 .priceBadge{font-weight:800;color:#087630;background:#edfbf1;border:1px solid #ccebd5;border-radius:999px;padding:4px 10px;font-size:12px;width:max-content;white-space:nowrap}
+.wsBadge{font-weight:700;color:#1456b8;background:#eef5ff;border:1px solid #cfe2ff;border-radius:999px;padding:2px 8px;font-size:10.5px;width:max-content;white-space:nowrap}
 .stockMeta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .stockMeta b{font-size:12px;white-space:nowrap}
 .soldPill{display:inline-block;width:max-content;border-radius:99px;padding:3px 8px;font-size:10px;font-weight:800;line-height:1.2;color:#1468c8;background:#eef5ff;border:1px solid #d3e5ff}
@@ -73,7 +75,7 @@
   .row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:13px 12px}
   .prodMain{flex:1 1 calc(100% - 96px);min-width:170px}
   .catCol{display:none}
-  .priceBadge{margin-left:auto}
+  .priceStack{margin-left:auto;align-items:flex-end}
   .stockMeta{flex:1 1 100%;justify-content:flex-start;gap:8px;padding-left:44px}
   .actions{flex:1 1 100%;justify-content:flex-start;padding-left:44px;gap:6px}
   .actions button{flex:1 1 auto;text-align:center;padding:7px 8px}

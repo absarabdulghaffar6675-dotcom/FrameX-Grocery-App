@@ -123,7 +123,7 @@ export async function loadProducts(userId?: string): Promise<Product[]> {
   if (!supabase) return [];
   const { data, error } = await supabase
     .from('products')
-    .select('id,name,barcode,sale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date,categories(name)')
+    .select('id,name,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date,categories(name)')
     .order('name');
   if (error) {
     if (isNetworkFailure(error)) return loadOfflineSnapshot(userId)?.products ?? [];
@@ -136,6 +136,7 @@ export async function loadProducts(userId?: string): Promise<Product[]> {
       name: item.name,
       barcode: item.barcode,
       sale_price: Number(item.sale_price),
+      wholesale_price: Number(item.wholesale_price ?? 0),
       purchase_price: Number(item.purchase_price),
       stock_quantity: Number(item.stock_quantity),
       minimum_stock: Number(item.minimum_stock),
@@ -507,12 +508,17 @@ function dashboardFromSales(
   };
 }
 
-export function toCartProduct(product: Product) {
+export function toCartProduct(product: Product, rateMode: 'retail' | 'wholesale' = 'retail') {
+  const wholesale = Number(product.wholesale_price ?? 0);
+  const useWholesale = rateMode === 'wholesale' && wholesale > 0;
   return {
     id: product.id,
     name: product.name,
-    price: product.sale_price,
+    price: useWholesale ? wholesale : product.sale_price,
     purchase: product.purchase_price,
+    wholesale_price: wholesale,
+    retail_price: product.sale_price,
+    rate_mode: (useWholesale ? 'wholesale' : 'retail') as 'retail' | 'wholesale',
     qty: 1,
     stock: product.stock_quantity,
     unit: product.unit,

@@ -142,7 +142,11 @@ export default function Home() {
     let synced = 0;
     for (const item of queue) {
       const { error } = await supabase.rpc('complete_sale', {
-        p_items: item.items.map((line) => ({ product_id: line.product_id, quantity: line.quantity })),
+        p_items: item.items.map((line) => ({
+          product_id: line.product_id,
+          quantity: line.quantity,
+          unit_price: line.unit_price,
+        })),
         p_payment_method: item.paymentMethod,
         p_discount: item.discount,
         p_tax: item.tax,
@@ -256,11 +260,20 @@ export default function Home() {
     const editLines = items.flatMap((item) => {
       const current = products.find((product) => product.id === item.product_id);
       if (!current) return [];
+      const wholesale = Number(current.wholesale_price ?? 0);
+      const rateMode = Math.abs(item.unit_price - current.sale_price) < 0.005
+        ? 'retail' as const
+        : wholesale > 0 && Math.abs(item.unit_price - wholesale) < 0.005
+          ? 'wholesale' as const
+          : 'custom' as const;
       return [{
         id: current.id,
         name: current.name,
-        price: current.sale_price,
+        price: item.unit_price,
         purchase: current.purchase_price,
+        wholesale_price: wholesale,
+        retail_price: current.sale_price,
+        rate_mode: rateMode,
         qty: item.quantity,
         stock: current.stock_quantity + item.quantity,
         unit: current.unit,
@@ -287,7 +300,9 @@ export default function Home() {
         const current = products.find((product) => product.id === item.product_id);
         if (!current || current.stock_quantity <= 0) return [];
         return [{
-          id: current.id, name: current.name, price: current.sale_price, purchase: current.purchase_price,
+          id: current.id, name: current.name, price: item.unit_price ?? current.sale_price, purchase: current.purchase_price,
+          wholesale_price: current.wholesale_price ?? 0, retail_price: current.sale_price,
+          rate_mode: (current.wholesale_price > 0 && Math.abs((item.unit_price ?? current.sale_price) - current.wholesale_price) < 0.005 ? 'wholesale' : Math.abs((item.unit_price ?? current.sale_price) - current.sale_price) < 0.005 ? 'retail' : 'custom') as 'retail' | 'wholesale' | 'custom',
           qty: Math.min(item.quantity, current.stock_quantity), stock: current.stock_quantity, unit: current.unit,
           tone: productTone(current.name), image_url: current.image_url,
         }];
@@ -317,7 +332,9 @@ export default function Home() {
       const current = products.find((product) => product.id === item.product_id);
       if (!current || current.stock_quantity <= 0) return [];
       return [{
-        id: current.id, name: current.name, price: current.sale_price, purchase: current.purchase_price,
+        id: current.id, name: current.name, price: item.unit_price ?? current.sale_price, purchase: current.purchase_price,
+        wholesale_price: current.wholesale_price ?? 0, retail_price: current.sale_price,
+        rate_mode: (current.wholesale_price > 0 && Math.abs((item.unit_price ?? current.sale_price) - current.wholesale_price) < 0.005 ? 'wholesale' : Math.abs((item.unit_price ?? current.sale_price) - current.sale_price) < 0.005 ? 'retail' : 'custom') as 'retail' | 'wholesale' | 'custom',
         qty: Math.min(item.quantity, current.stock_quantity), stock: current.stock_quantity, unit: current.unit,
         tone: productTone(current.name), image_url: current.image_url,
       }];
@@ -507,12 +524,22 @@ export default function Home() {
           payload={activeReceipt}
           logoUrl={shop?.logoUrl}
           onClose={() => { setActiveReceipt(null); setReceiptCart([]); }}
+          onEditBill={
+            activeReceipt.sale.id && !activeReceipt.sale.offline && activeReceipt.sale.status !== 'returned' && (activeReceipt.sale.returned_amount ?? 0) <= 0
+              ? () => {
+                  const target = activeReceipt.sale as Sale;
+                  setActiveReceipt(null);
+                  setReceiptCart([]);
+                  startEditSale(target);
+                }
+              : undefined
+          }
           onReuseAsNewBill={receiptCart.length ? () => {
             setCart(receiptCart);
             setActiveReceipt(null);
             setReceiptCart([]);
             setTab('POS Billing');
-            setReceiptToast('Order copied into a new editable bill. The original receipt remains unchanged for tracking.');
+            setReceiptToast('Order copied into a new bill.');
           } : undefined}
         />
       )}

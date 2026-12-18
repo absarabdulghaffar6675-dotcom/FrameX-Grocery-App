@@ -12,6 +12,7 @@ const blank = {
   name: '',
   barcode: '',
   sale_price: '',
+  wholesale_price: '',
   purchase_price: '',
   stock_quantity: '0',
   minimum_stock: '0',
@@ -89,6 +90,7 @@ export function ProductsPanel({
       name: product.name,
       barcode: product.barcode ?? '',
       sale_price: String(product.sale_price),
+      wholesale_price: product.wholesale_price > 0 ? String(product.wholesale_price) : '',
       purchase_price: String(product.purchase_price),
       stock_quantity: String(product.stock_quantity),
       minimum_stock: String(product.minimum_stock),
@@ -142,6 +144,7 @@ export function ProductsPanel({
       name: form.name.trim(),
       barcode: resolvedBarcode,
       sale_price: Number(form.sale_price),
+      wholesale_price: Number(form.wholesale_price || 0),
       purchase_price: Number(form.purchase_price || 0),
       minimum_stock: Number(form.minimum_stock),
       unit: form.unit,
@@ -270,7 +273,12 @@ export function ProductsPanel({
               </span>
             </span>
             <span className={styles.catCol}>{product.category_name || 'Uncategorised'}</span>
-            <span className={styles.priceBadge}>Rs. {product.sale_price.toLocaleString()}</span>
+            <div className={styles.priceStack}>
+              <span className={styles.priceBadge}>Rs. {product.sale_price.toLocaleString()}</span>
+              {product.wholesale_price > 0 && (
+                <span className={styles.wsBadge}>WS: Rs. {product.wholesale_price.toLocaleString()}</span>
+              )}
+            </div>
             <span className={`${styles.stockMeta} ${product.stock_quantity <= product.minimum_stock ? styles.low : ''}`}>
               <b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} left` : 'Sold out'}</b>
               {(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date <= today; const expiring = product.expiry_date <= soon; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Exp'}: {product.expiry_date}</small>; })()}
@@ -300,9 +308,10 @@ export function ProductsPanel({
         <form className={styles.form} onSubmit={saveProduct}>
           <label>Product name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
           <div className={styles.grid}>
-            <label>Sale price<input required min="0" step="0.01" type="number" value={form.sale_price} onChange={(event) => setForm({ ...form, sale_price: event.target.value })} /></label>
-            <label>Purchase price<input min="0" step="0.01" type="number" value={form.purchase_price} onChange={(event) => setForm({ ...form, purchase_price: event.target.value })} /></label>
+            <label>Sale price (Retail)<input required min="0" step="0.01" type="number" value={form.sale_price} onChange={(event) => setForm({ ...form, sale_price: event.target.value })} /></label>
+            <label>Wholesale rate<input min="0" step="0.01" type="number" placeholder="Optional" value={form.wholesale_price} onChange={(event) => setForm({ ...form, wholesale_price: event.target.value })} /></label>
           </div>
+          <label>Purchase price<input min="0" step="0.01" type="number" value={form.purchase_price} onChange={(event) => setForm({ ...form, purchase_price: event.target.value })} /></label>
           <label>Expiry date <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small><input type="date" value={form.expiry_date} onChange={(event) => setForm({ ...form, expiry_date: event.target.value })} /></label>
           <div className={styles.grid}>
             <label>{editingId ? 'Current stock' : 'Opening stock'}

@@ -60,6 +60,7 @@ export function PosPanel({
   const [customerDraft, setCustomerDraft] = useState({ name: '', phone: '' });
   const [saveToKhata, setSaveToKhata] = useState(false);
   const [amountInputs, setAmountInputs] = useState<Record<string, string>>({});
+  const [rateInputs, setRateInputs] = useState<Record<string, string>>({});
   const [quickAdd, setQuickAdd] = useState<{ barcode: string; name: string; price: string; stock: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -101,6 +102,23 @@ export function PosPanel({
     return line.qty;
   }
 
+  function baseUnitScale(unit: string) {
+    return unit === 'gram' || unit === 'milliliter' ? 1000 : 1;
+  }
+
+  function baseRateValue(line: CartLine) {
+    return Math.round(line.price * baseUnitScale(line.unit) * 100) / 100;
+  }
+
+  function resolvedRateMode(line: CartLine): 'retail' | 'wholesale' | 'custom' {
+    if (line.rate_mode) return line.rate_mode;
+    const base = baseRateValue(line);
+    const wholesale = Number(line.wholesale_price ?? 0);
+    if (wholesale > 0 && Math.abs(base - wholesale) < 0.005) return 'wholesale';
+    if (line.retail_price !== undefined && Math.abs(base - line.retail_price) >= 0.005) return 'custom';
+    return 'retail';
+  }
+
   function receiptRate(line: CartLine) {
     if (line.unit === 'gram') return { price: line.price * 1000, unit: 'kg' };
     if (line.unit === 'milliliter') return { price: line.price * 1000, unit: 'L' };
@@ -111,7 +129,9 @@ export function PosPanel({
 
   function cartRateLabel(line: CartLine) {
     const rate = receiptRate(line);
-    return `${money(rate.price, currency)}${rate.unit ? `/${rate.unit}` : ''}`;
+    const mode = resolvedRateMode(line);
+    const tag = mode === 'wholesale' ? 'Wholesale' : mode === 'custom' ? 'Custom' : 'Selling';
+    return `${money(rate.price, currency)}${rate.unit ? `/${rate.unit}` : ''} · ${tag}`;
   }
 
   useEffect(() => {
@@ -131,18 +151,35 @@ export function PosPanel({
     }
   }, [method, customerId, customers]);
 
-  const add = useCallback((product: Product) => {
+  const add = useCallback((product: Product, rateMode: 'retail' | 'wholesale' = 'retail') => {
     setMessage('');
     if (product.stock_quantity <= 0) {
       setMessage(`${product.name} is out of stock.`);
       return;
     }
+    setRateInputs((current) => {
+      if (!(product.id in current)) return current;
+      const copy = { ...current };
+      delete copy[product.id];
+      return copy;
+    });
     setCart((current) => {
       const index = current.findIndex((line) => line.id === product.id);
-      if (index === -1) return [...current, toCartProduct(product)];
+      if (index === -1) return [...current, toCartProduct(product, rateMode)];
       return current.map((line, lineIndex) => {
         if (lineIndex !== index) return line;
         const qty = Math.min(line.stock, line.qty + 1);
+        if (rateMode === 'wholesale' && Number(product.wholesale_price ?? 0) > 0) {
+          const nextPrice = product.wholesale_price / baseUnitScale(line.unit);
+          return {
+            ...line,
+            qty,
+            price: nextPrice,
+            wholesale_price: product.wholesale_price,
+            retail_price: product.sale_price,
+            rate_mode: 'wholesale',
+          };
+        }
         return { ...line, qty };
       });
     });
@@ -214,13 +251,27 @@ export function PosPanel({
     }
   }
 
-  function changeQty(index: number, delta: number) {
+  function clearAmountKey(lineId: string) {
     setAmountInputs((current) => {
-      if (!(String(index) in current)) return current;
+      if (!(lineId in current)) return current;
       const copy = { ...current };
-      delete copy[String(index)];
+      delete copy[lineId];
       return copy;
     });
+  }
+
+  function clearRateKey(lineId: string) {
+    setRateInputs((current) => {
+      if (!(lineId in current)) return current;
+      const copy = { ...current };
+      delete copy[lineId];
+      return copy;
+    });
+  }
+
+  function changeQty(index: number, delta: number) {
+    const lineId = cart[index]?.id;
+    if (lineId) clearAmountKey(lineId);
     setCart((current) => current.map((line, lineIndex) => {
       if (lineIndex !== index) return line;
       const step = ['kg', 'liter'].includes(line.unit) ? 0.1 : line.unit === 'gram' || line.unit === 'milliliter' ? 100 : 1;
@@ -229,12 +280,8 @@ export function PosPanel({
   }
 
   function setQuantity(index: number, raw: string) {
-    setAmountInputs((current) => {
-      if (!(String(index) in current)) return current;
-      const copy = { ...current };
-      delete copy[String(index)];
-      return copy;
-    });
+    const lineId = cart[index]?.id;
+    if (lineId) clearAmountKey(lineId);
     if (raw === '') {
       setCart((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: 0 } : line));
       return;
@@ -245,14 +292,65 @@ export function PosPanel({
   }
 
   function setAmountQuantity(index: number, raw: string) {
-    setAmountInputs((current) => ({ ...current, [String(index)]: raw }));
+    const lineId = cart[index]?.id;
+    if (!lineId) return;
+    setAmountInputs((current) => ({ ...current, [lineId]: raw }));
     const amount = Number(raw);
     if (!Number.isFinite(amount) || amount <= 0) return;
     setCart((current) => current.map((line, lineIndex) => {
-      if (lineIndex !== index || !['kg', 'gram', 'liter', 'milliliter'].includes(line.unit)) return line;
+      if (lineIndex !== index || !['kg', 'gram', 'liter', 'milliliter'].includes(line.unit) || line.price <= 0) return line;
       const quantity = Math.min(line.stock, Number((amount / line.price).toFixed(3)));
       return { ...line, qty: quantity };
     }));
+  }
+
+  function applyRateMode(index: number, nextMode: 'retail' | 'wholesale') {
+    const line = cart[index];
+    if (!line) return;
+    clearRateKey(line.id);
+    const baseRate = nextMode === 'wholesale' && Number(line.wholesale_price ?? 0) > 0
+      ? Number(line.wholesale_price)
+      : Number(line.retail_price ?? baseRateValue(line));
+    const nextPrice = baseRate / baseUnitScale(line.unit);
+    const activeAmount = Number(amountInputs[line.id] || 0);
+    setCart((current) => current.map((item, lineIndex) => {
+      if (lineIndex !== index) return item;
+      const nextQty = activeAmount > 0 && nextPrice > 0 && ['kg', 'gram', 'liter', 'milliliter'].includes(item.unit)
+        ? Math.min(item.stock, Number((activeAmount / nextPrice).toFixed(3)))
+        : item.qty;
+      return { ...item, price: nextPrice, rate_mode: nextMode, qty: nextQty };
+    }));
+  }
+
+  function setManualRate(index: number, raw: string) {
+    const line = cart[index];
+    if (!line) return;
+    setRateInputs((current) => ({ ...current, [line.id]: raw }));
+    if (raw.trim() === '') return;
+    const nextBaseRate = Number(raw);
+    if (!Number.isFinite(nextBaseRate) || nextBaseRate < 0) return;
+    const nextPrice = nextBaseRate / baseUnitScale(line.unit);
+    const activeAmount = Number(amountInputs[line.id] || 0);
+    setCart((current) => current.map((item, lineIndex) => {
+      if (lineIndex !== index) return item;
+      const wholesale = Number(item.wholesale_price ?? 0);
+      const retail = item.retail_price;
+      const nextMode: 'retail' | 'wholesale' | 'custom' = wholesale > 0 && Math.abs(nextBaseRate - wholesale) < 0.005
+        ? 'wholesale'
+        : retail !== undefined && Math.abs(nextBaseRate - retail) < 0.005
+          ? 'retail'
+          : 'custom';
+      const nextQty = activeAmount > 0 && nextPrice > 0 && ['kg', 'gram', 'liter', 'milliliter'].includes(item.unit)
+        ? Math.min(item.stock, Number((activeAmount / nextPrice).toFixed(3)))
+        : item.qty;
+      return { ...item, price: nextPrice, rate_mode: nextMode, qty: nextQty };
+    }));
+  }
+
+  function commitManualRate(index: number) {
+    const line = cart[index];
+    if (!line) return;
+    clearRateKey(line.id);
   }
 
   function validateQuantity(index: number) {
@@ -292,7 +390,7 @@ export function PosPanel({
         minimum_stock: 0,
         unit: 'piece',
       })
-      .select('id,name,barcode,sale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url')
+      .select('id,name,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url')
       .single();
     setBusy(false);
     if (error) {
@@ -304,6 +402,7 @@ export function PosPanel({
       name: data.name,
       barcode: data.barcode,
       sale_price: Number(data.sale_price),
+      wholesale_price: Number(data.wholesale_price ?? 0),
       purchase_price: Number(data.purchase_price),
       stock_quantity: Number(data.stock_quantity),
       minimum_stock: Number(data.minimum_stock),
@@ -340,6 +439,8 @@ export function PosPanel({
       return;
     }
     setCart([]);
+    setAmountInputs({});
+    setRateInputs({});
     setDiscountInput('');
     setCustomerId('');
     setMessage('Bill placed on hold.');
@@ -347,6 +448,8 @@ export function PosPanel({
   }
 
   async function resumeHeldBill(bill: HeldBill) {
+    setAmountInputs({});
+    setRateInputs({});
     setCart(bill.items);
     setCustomerId(bill.customer_id ?? '');
     if (bill.discount > 0) {
@@ -542,7 +645,11 @@ export function PosPanel({
       setMessage('');
       const { data, error } = await supabase.rpc('edit_sale', {
         p_sale_id: editingSale.id,
-        p_items: cart.map((line) => ({ product_id: line.id, quantity: storedQuantity(line) })),
+        p_items: cart.map((line) => ({
+          product_id: line.id,
+          quantity: storedQuantity(line),
+          unit_price: Math.round(receiptRate(line).price * 100) / 100,
+        })),
         p_payment_method: method,
         p_discount: totals.discount,
         p_tax: totals.tax,
@@ -552,7 +659,7 @@ export function PosPanel({
       setBusy(false);
       if (error) {
         if (error.message.toLowerCase().includes('edit_sale')) {
-          setMessage('Run supabase/migrations/012_edit_sale.sql in Supabase SQL Editor first to update receipts in place.');
+          setMessage('Run supabase/migrations/013_wholesale_and_custom_rate.sql in Supabase SQL Editor first to update receipts in place.');
         } else {
           setMessage(error.message);
         }
@@ -561,6 +668,7 @@ export function PosPanel({
       const updatedSale = data as Sale;
       setCart([]);
       setAmountInputs({});
+      setRateInputs({});
       setDiscountInput('');
       setPartialCredit('');
       setCashGivenInput('');
@@ -595,7 +703,11 @@ export function PosPanel({
     setBusy(true);
     setMessage('');
     const { data, error } = await supabase.rpc('complete_sale', {
-      p_items: cart.map((line) => ({ product_id: line.id, quantity: storedQuantity(line) })),
+      p_items: cart.map((line) => ({
+        product_id: line.id,
+        quantity: storedQuantity(line),
+        unit_price: Math.round(receiptRate(line).price * 100) / 100,
+      })),
       p_payment_method: method,
       p_discount: totals.discount,
       p_tax: totals.tax,
@@ -617,6 +729,7 @@ export function PosPanel({
     const sale = data as Sale;
     setCart([]);
     setAmountInputs({});
+    setRateInputs({});
     setDiscountInput('');
     setPartialCredit('');
     setCashGivenInput('');
@@ -680,16 +793,48 @@ export function PosPanel({
             </div>
             <div className="pos-items-scroll">
             {visible.length ? visible.map((product) => (
-              <button onClick={() => add(product)} className="list-product pos-product-card" key={product.id} type="button">
+              <div
+                onClick={() => add(product)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    add(product);
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                className="list-product pos-product-card"
+                key={product.id}
+              >
                 {product.image_url
                   ? <img src={product.image_url} alt={product.name} className="product-img mini" />
                   : <span className={`product-art mini ${productTone(product.name)}`}>{product.name.slice(0, 1)}</span>}
-                <div>
+                <div className="pos-prod-info">
                   <b>{product.name}</b>
-                  <small>{money(product.sale_price, currency)} · {product.stock_quantity} {product.unit} in stock{product.barcode ? ` · ${product.barcode}` : ''}</small>
+                  <small>
+                    Sell: {money(product.sale_price, currency)}
+                    {product.wholesale_price > 0 ? ` · WS: ${money(product.wholesale_price, currency)}` : ''}
+                    {` · ${product.stock_quantity} ${product.unit}`}
+                    {product.barcode ? ` · ${product.barcode}` : ''}
+                  </small>
                 </div>
-                <span className="round-plus-btn pos-add-pill"><Plus size={16} /></span>
-              </button>
+                <div className="pos-prod-actions">
+                  {product.wholesale_price > 0 && (
+                    <button
+                      type="button"
+                      className="pos-ws-add"
+                      title={`Add at wholesale rate (${money(product.wholesale_price, currency)})`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        add(product, 'wholesale');
+                      }}
+                    >
+                      WS {money(product.wholesale_price, currency)}
+                    </button>
+                  )}
+                  <span className="round-plus-btn pos-add-pill"><Plus size={16} /></span>
+                </div>
+              </div>
             )) : <p className="empty-copy">{query ? 'No in-stock products match your search.' : activeCategory ? 'No in-stock items in this category.' : 'Choose a category above, search by name, or scan a barcode.'}</p>}
             </div>
           </div>
@@ -706,6 +851,7 @@ export function PosPanel({
                 onClick={() => {
                   setCart([]);
                   setAmountInputs({});
+                  setRateInputs({});
                   setDiscountInput('');
                   setPartialCredit('');
                   setCashGivenInput('');
@@ -730,7 +876,7 @@ export function PosPanel({
               <button type="button" className="hold-btn" onClick={holdCurrentBill} disabled={busy || !cart.length}>
                 <PauseCircle size={14} /> Hold
               </button>
-              <button type="button" className="bill-clear-btn" onClick={() => { setCart([]); setAmountInputs({}); }} title="Clear bill">
+              <button type="button" className="bill-clear-btn" onClick={() => { setCart([]); setAmountInputs({}); setRateInputs({}); }} title="Clear bill">
                 <Trash2 size={15} />
               </button>
             </div>
@@ -742,7 +888,11 @@ export function PosPanel({
         </div>
 
         <div className="cart-items">
-          {cart.map((line, index) => (
+          {cart.map((line, index) => {
+            const mode = resolvedRateMode(line);
+            const hasWholesale = Number(line.wholesale_price ?? 0) > 0;
+            const currentBaseRate = baseRateValue(line);
+            return (
             <div className="cart-line" key={line.id}>
               <span className={`product-art mini ${line.tone}`}>{line.name.slice(0, 1)}</span>
               <div className="line-name"><b>{line.name}</b><small>{cartRateLabel(line)}</small></div>
@@ -753,12 +903,58 @@ export function PosPanel({
                   <button type="button" onClick={() => changeQty(index, 1)}><Plus size={13} /></button>
                 </div>
                 {['kg','gram','liter','milliliter'].includes(line.unit) && <select className="cart-unit" aria-label={`${line.name} unit`} value={line.unit} onChange={(e) => switchUnit(index, e.target.value)}>{(line.unit === 'kg' || line.unit === 'gram') ? <><option value="kg">kg</option><option value="gram">g</option></> : <><option value="liter">L</option><option value="milliliter">ml</option></>}</select>}
-                {['kg','gram','liter','milliliter'].includes(line.unit) && <label className="amount-entry" title="Set quantity by rupees"><span>Rs</span><input aria-label={`${line.name} amount in rupees`} inputMode="decimal" placeholder="Amount" value={amountInputs[String(index)] ?? ''} onChange={(e) => setAmountQuantity(index, e.target.value)} /></label>}
+                {['kg','gram','liter','milliliter'].includes(line.unit) && <label className="amount-entry" title="Set quantity by rupees"><span>Rs</span><input aria-label={`${line.name} amount in rupees`} inputMode="decimal" placeholder="Amount" value={amountInputs[line.id] ?? ''} onChange={(e) => setAmountQuantity(index, e.target.value)} /></label>}
+              </div>
+              <div className="line-rate-bar">
+                <div className="rate-mode-pills">
+                  <button
+                    type="button"
+                    className={`rate-pill ${mode === 'retail' ? 'active-retail' : ''}`}
+                    onClick={() => applyRateMode(index, 'retail')}
+                    title={line.retail_price !== undefined ? `Use selling rate (${money(line.retail_price, currency)})` : 'Selling rate'}
+                  >
+                    Selling
+                  </button>
+                  {hasWholesale && (
+                    <button
+                      type="button"
+                      className={`rate-pill ${mode === 'wholesale' ? 'active-ws' : ''}`}
+                      onClick={() => applyRateMode(index, 'wholesale')}
+                      title={`Use wholesale rate (${money(Number(line.wholesale_price), currency)})`}
+                    >
+                      Wholesale
+                    </button>
+                  )}
+                  {mode === 'custom' && <span className="rate-custom-tag">Custom</span>}
+                </div>
+                <label className="rate-entry" title="Manually change item rate">
+                  <span>Rate</span>
+                  <input
+                    aria-label={`${line.name} unit rate`}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={rateInputs[line.id] ?? String(currentBaseRate)}
+                    onChange={(e) => setManualRate(index, e.target.value)}
+                    onBlur={() => commitManualRate(index)}
+                  />
+                </label>
               </div>
               <b>{money(line.price * line.qty, currency)}</b>
-              <button type="button" onClick={() => setCart((current) => current.filter((_, lineIndex) => lineIndex !== index))}><X size={16} /></button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearAmountKey(line.id);
+                  clearRateKey(line.id);
+                  setCart((current) => current.filter((_, lineIndex) => lineIndex !== index));
+                }}
+              >
+                <X size={16} />
+              </button>
             </div>
-          ))}
+            );
+          })}
           {!cart.length && <p className="empty-copy">Scan a barcode or tap a product to add it.</p>}
         </div>
 

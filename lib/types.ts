@@ -5,6 +5,7 @@ export type Product = {
   name: string;
   barcode: string | null;
   sale_price: number;
+  wholesale_price: number;
   purchase_price: number;
   stock_quantity: number;
   minimum_stock: number;
@@ -42,6 +43,9 @@ export type CartLine = {
   name: string;
   price: number;
   purchase: number;
+  wholesale_price?: number;
+  retail_price?: number;
+  rate_mode?: 'retail' | 'wholesale' | 'custom';
   qty: number;
   stock: number;
   unit: string;
