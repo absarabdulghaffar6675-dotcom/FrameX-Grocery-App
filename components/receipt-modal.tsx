@@ -8,11 +8,13 @@ export function ReceiptModal({
   payload,
   logoUrl,
   onClose,
+  onEditBill,
   onReuseAsNewBill,
 }: {
   payload: ReceiptPayload;
   logoUrl?: string | null;
   onClose: () => void;
+  onEditBill?: () => void;
   onReuseAsNewBill?: () => void;
 }) {
   const [btStatus, setBtStatus] = useState(getConnectedPrinterName() ? `Connected: ${getConnectedPrinterName()}` : '');
@@ -137,9 +139,14 @@ export function ReceiptModal({
             <button type="button" className="bt-btn wa-btn" onClick={shareOnWhatsApp} title="Send receipt on WhatsApp">
               <MessageCircle size={14} /> WhatsApp
             </button>
-            {onReuseAsNewBill && (
-              <button type="button" className="bt-btn" onClick={onReuseAsNewBill} title="Copy items into a new editable bill">
+            {onEditBill && (
+              <button type="button" className="bt-btn" onClick={onEditBill} title="Edit this receipt and adjust inventory">
                 <ClipboardPenLine size={14} /> Edit bill
+              </button>
+            )}
+            {!onEditBill && onReuseAsNewBill && (
+              <button type="button" className="bt-btn" onClick={onReuseAsNewBill} title="Copy items into a new bill">
+                <ClipboardPenLine size={14} /> Reorder
               </button>
             )}
           </div>

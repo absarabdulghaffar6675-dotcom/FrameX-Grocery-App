@@ -4,6 +4,12 @@ import type { Sale, ShopContext } from './types';
 export type ReceiptPayload = {
   shop: Pick<ShopContext, 'shopName' | 'shopAddress' | 'shopPhone' | 'currency' | 'receiptFooter'>;
   sale: Pick<Sale, 'receipt_number' | 'created_at' | 'subtotal' | 'discount' | 'tax' | 'total' | 'payment_method' | 'credit_amount' | 'paid_amount'> & {
+    id?: string;
+    offline?: boolean;
+    status?: Sale['status'];
+    customer_id?: string | null;
+    profit?: number;
+    item_count?: number;
     returned_amount?: number;
   };
   items: { name: string; qty: number; unit?: string; rateUnit?: string; unitPrice: number; lineTotal: number }[];

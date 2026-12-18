@@ -332,15 +332,17 @@ export function ReportsPanel({
           <div className="report-bills-scroll">
           {filteredSales.length ? filteredSales.map((s) => (
             <div key={s.id} className="report-bill report-card-row">
-              <span className={`alert-icon ${s.status === 'returned' ? 'red' : 'blue'}`}>
-                {s.status === 'returned' ? <RotateCcw size={15} /> : <ReceiptText size={15} />}
-              </span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <b>#{s.receipt_number}</b>
-                <small>{new Date(s.created_at).toLocaleString()} · {s.payment_method}{s.offline ? ' · Offline (pending sync)' : s.status !== 'completed' ? ` · ${s.status}` : ''}</small>
+              <div className="report-card-main">
+                <span className={`alert-icon ${s.status === 'returned' ? 'red' : 'blue'}`}>
+                  {s.status === 'returned' ? <RotateCcw size={15} /> : <ReceiptText size={15} />}
+                </span>
+                <div className="report-card-info">
+                  <b className="report-receipt-no">#{s.receipt_number}</b>
+                  <small>{new Date(s.created_at).toLocaleString()} · {s.payment_method}{s.offline ? ' · Offline (pending sync)' : s.status !== 'completed' ? ` · ${s.status}` : ''}</small>
+                </div>
+                <b className="report-card-amt">{money(s.total - s.returned_amount, shop.currency)}</b>
               </div>
-              <b>{money(s.total - s.returned_amount, shop.currency)}</b>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <div className="report-card-actions">
                 <button type="button" className="mini-btn" onClick={() => viewReceipt(s)}><ReceiptText size={14} /> Receipt</button>
                 {!s.offline && s.status !== 'returned' && (s.returned_amount ?? 0) <= 0 && (
                   <button type="button" className="mini-btn" onClick={() => onEditSale(s)}>Edit</button>
@@ -380,13 +382,15 @@ export function ReportsPanel({
           <div className="report-bills-scroll" style={{ maxHeight: 260 }}>
           {expenses.length ? expenses.map((ex) => (
             <div key={ex.id} className="report-bill report-card-row">
-              <span className="alert-icon orange"><Wallet size={15} /></span>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <b>{ex.title}</b>
-                <small>{ex.expense_date} · {ex.category}{ex.note ? ` · ${ex.note}` : ''}</small>
+              <div className="report-card-main">
+                <span className="alert-icon orange"><Wallet size={15} /></span>
+                <div className="report-card-info">
+                  <b>{ex.title}</b>
+                  <small>{ex.expense_date} · {ex.category}{ex.note ? ` · ${ex.note}` : ''}</small>
+                </div>
+                <b className="report-card-amt">{money(ex.amount, shop.currency)}</b>
+                <button type="button" onClick={() => deleteExpense(ex.id)} style={{ color: '#c84545', flexShrink: 0 }}><Trash2 size={15} /></button>
               </div>
-              <b>{money(ex.amount, shop.currency)}</b>
-              <button type="button" onClick={() => deleteExpense(ex.id)} style={{ color: '#c84545' }}><Trash2 size={15} /></button>
             </div>
           )) : <p className="empty-copy">No expenses recorded in this period.</p>}
           </div>
