@@ -45,6 +45,9 @@ export function ProductsPanel({
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [category, setCategory] = useState('');
   const [parentCategoryId, setParentCategoryId] = useState('');
+  const [addingField, setAddingField] = useState<'brand' | 'category' | 'subcategory' | null>(null);
+  const [inlineDraft, setInlineDraft] = useState('');
+  const [customBrands, setCustomBrands] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -74,8 +77,12 @@ export function ProductsPanel({
     [categories, form.category_id],
   );
   const brandSuggestions = useMemo(
-    () => Array.from(new Set(products.map((p) => p.brand?.trim()).filter((b): b is string => Boolean(b)))).sort(),
-    [products],
+    () => Array.from(new Set([
+      ...products.map((p) => p.brand?.trim()).filter((b): b is string => Boolean(b)),
+      ...customBrands,
+      ...(form.brand.trim() ? [form.brand.trim()] : []),
+    ])).sort(),
+    [products, customBrands, form.brand],
   );
 
   const visible = useMemo(
@@ -133,8 +140,66 @@ export function ProductsPanel({
   function resetForm() {
     setEditingId(null);
     setImageFile(null);
+    setAddingField(null);
+    setInlineDraft('');
     setForm(blank);
     setShowEditor(false);
+  }
+
+  async function saveInlineClassification() {
+    const val = inlineDraft.trim();
+    if (!val) return;
+    if (addingField === 'brand') {
+      setCustomBrands((prev) => Array.from(new Set([...prev, val])));
+      setForm((prev) => ({ ...prev, brand: val }));
+      setAddingField(null);
+      setInlineDraft('');
+      return;
+    }
+    if (!supabase || !shopId) return;
+    if (addingField === 'category') {
+      const existing = mainCategories.find((c) => c.name.toLowerCase() === val.toLowerCase());
+      if (existing) {
+        setForm((prev) => ({ ...prev, category_id: existing.id, subcategory_id: '' }));
+        setAddingField(null);
+        setInlineDraft('');
+        return;
+      }
+      setBusy(true);
+      const { data, error } = await supabase
+        .from('categories')
+        .insert({ shop_id: shopId, name: val, parent_id: null })
+        .select('id')
+        .single();
+      setBusy(false);
+      if (error) { setMessage(error.message); return; }
+      setForm((prev) => ({ ...prev, category_id: data.id, subcategory_id: '' }));
+      setAddingField(null);
+      setInlineDraft('');
+      await onChange();
+      return;
+    }
+    if (addingField === 'subcategory' && form.category_id) {
+      const existing = subcategoriesForForm.find((c) => c.name.toLowerCase() === val.toLowerCase());
+      if (existing) {
+        setForm((prev) => ({ ...prev, subcategory_id: existing.id }));
+        setAddingField(null);
+        setInlineDraft('');
+        return;
+      }
+      setBusy(true);
+      const { data, error } = await supabase
+        .from('categories')
+        .insert({ shop_id: shopId, name: val, parent_id: form.category_id })
+        .select('id')
+        .single();
+      setBusy(false);
+      if (error) { setMessage(error.message); return; }
+      setForm((prev) => ({ ...prev, subcategory_id: data.id }));
+      setAddingField(null);
+      setInlineDraft('');
+      await onChange();
+    }
   }
 
   function fillGeneratedBarcode() {
@@ -323,39 +388,122 @@ export function ProductsPanel({
         )) : <p className={styles.empty}>No products yet. Add your first product using the form.</p>}
         </div>
         {restockId && (
-          <div className={styles.restock}>
-            <label>Add or remove stock
-              <input type="number" step="0.001" value={restockQty} onChange={(event) => setRestockQty(event.target.value)} />
-            </label>
-            <button className="green" type="button" onClick={restock}>Apply</button>
-            <button type="button" onClick={() => setRestockId(null)}>Cancel</button>
-          </div>
+        <div className={styles.restock}>
+          <label>Add or remove stock
+            <input type="number" step="0.001" value={restockQty} onChange={(event) => setRestockQty(event.target.value)} />
+          </label>
+          <button className="green" type="button" onClick={restock}>Apply</button>
+          <button className={styles.btnInlineCancel} type="button" onClick={() => setRestockId(null)}>Cancel</button>
+        </div>
         )}
       </section>
       {showEditor && <aside className={styles.card}>
-        <p className="eyebrow">{editingId ? 'EDIT PRODUCT' : 'ADD PRODUCT'}</p>
-        <h2>{editingId ? 'Update catalogue item' : 'Add to inventory'}</h2>
+        <div className={styles.editorHead}>
+          <div>
+            <p className="eyebrow">{editingId ? 'EDIT PRODUCT' : 'ADD PRODUCT'}</p>
+            <h2>{editingId ? 'Update catalogue item' : 'Add to inventory'}</h2>
+          </div>
+          <button type="button" className={styles.btnClose} onClick={resetForm}>Close</button>
+        </div>
         <form className={styles.form} onSubmit={saveProduct}>
-          <div className={styles.grid}>
-            <label>Product name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-            <label>
-              <span>Brand <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small></span>
-              <input
-                list="framex-brand-suggestions"
-                placeholder="e.g. Rafhan, Knorr"
+          <label>Product name<input required placeholder="e.g. Rafhan Custard Mango 300g" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+
+          <div className={styles.classBox}>
+            <div className={styles.classStep}>
+              <div className={styles.classHead}>
+                <span className={styles.classLabel}><span className={styles.stepBadge}>1</span> Brand <small style={{ fontWeight: 400, color: '#7c899c' }}>(or Loose)</small></span>
+                <button type="button" className={styles.btnInlineAdd} onClick={() => { setAddingField('brand'); setInlineDraft(''); }}>+ Add brand</button>
+              </div>
+              <select
+                aria-label="Brand"
                 value={form.brand}
                 onChange={(event) => setForm({ ...form, brand: event.target.value })}
-              />
-            </label>
+              >
+                <option value="">No Brand / Loose Item</option>
+                {brandSuggestions.map((b) => <option key={b} value={b}>{b}</option>)}
+              </select>
+              {addingField === 'brand' && (
+                <div className={styles.inlineAddRow}>
+                  <input
+                    autoFocus
+                    placeholder="New brand (e.g. Rafhan)"
+                    value={inlineDraft}
+                    onChange={(e) => setInlineDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveInlineClassification(); } }}
+                  />
+                  <button type="button" className={styles.btnInlineSave} onClick={saveInlineClassification}>Save</button>
+                  <button type="button" className={styles.btnInlineCancel} onClick={() => setAddingField(null)}>Cancel</button>
+                </div>
+              )}
+            </div>
+
+            <div className={styles.classStep}>
+              <div className={styles.classHead}>
+                <span className={styles.classLabel}><span className={styles.stepBadge}>2</span> Category</span>
+                <button type="button" className={styles.btnInlineAdd} onClick={() => { setAddingField('category'); setInlineDraft(''); }}>+ Add category</button>
+              </div>
+              <select
+                aria-label="Category"
+                value={form.category_id}
+                onChange={(event) => setForm({ ...form, category_id: event.target.value, subcategory_id: '' })}
+              >
+                <option value="">Uncategorised</option>
+                {mainCategories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+              </select>
+              {addingField === 'category' && (
+                <div className={styles.inlineAddRow}>
+                  <input
+                    autoFocus
+                    placeholder="New category (e.g. Custard, Daal)"
+                    value={inlineDraft}
+                    onChange={(e) => setInlineDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveInlineClassification(); } }}
+                  />
+                  <button type="button" className={styles.btnInlineSave} onClick={saveInlineClassification}>Save</button>
+                  <button type="button" className={styles.btnInlineCancel} onClick={() => setAddingField(null)}>Cancel</button>
+                </div>
+              )}
+            </div>
+
+            {form.category_id && (
+              <div className={styles.classStep}>
+                <div className={styles.classHead}>
+                  <span className={styles.classLabel}><span className={`${styles.stepBadge} ${styles.stepBadgeOpt}`}>3</span> Subcategory <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small></span>
+                  <button type="button" className={styles.btnInlineAdd} onClick={() => { setAddingField('subcategory'); setInlineDraft(''); }}>+ Add sub</button>
+                </div>
+                <select
+                  aria-label="Subcategory"
+                  value={form.subcategory_id}
+                  onChange={(event) => setForm({ ...form, subcategory_id: event.target.value })}
+                >
+                  <option value="">None (main category only)</option>
+                  {subcategoriesForForm.map((sub) => <option value={sub.id} key={sub.id}>{sub.name}</option>)}
+                </select>
+                {addingField === 'subcategory' && (
+                  <div className={styles.inlineAddRow}>
+                    <input
+                      autoFocus
+                      placeholder="New subcategory (e.g. Daal Chana)"
+                      value={inlineDraft}
+                      onChange={(e) => setInlineDraft(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveInlineClassification(); } }}
+                    />
+                    <button type="button" className={styles.btnInlineSave} onClick={saveInlineClassification}>Save</button>
+                    <button type="button" className={styles.btnInlineCancel} onClick={() => setAddingField(null)}>Cancel</button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <datalist id="framex-brand-suggestions">
-            {brandSuggestions.map((b) => <option key={b} value={b} />)}
-          </datalist>
+
           <div className={styles.grid}>
             <label>Sale price (Retail)<input required min="0" step="0.01" type="number" value={form.sale_price} onChange={(event) => setForm({ ...form, sale_price: event.target.value })} /></label>
             <label>Wholesale rate<input min="0" step="0.01" type="number" placeholder="Optional" value={form.wholesale_price} onChange={(event) => setForm({ ...form, wholesale_price: event.target.value })} /></label>
           </div>
-          <label>Purchase price<input min="0" step="0.01" type="number" value={form.purchase_price} onChange={(event) => setForm({ ...form, purchase_price: event.target.value })} /></label>
+          <div className={styles.grid}>
+            <label>Purchase price<input min="0" step="0.01" type="number" value={form.purchase_price} onChange={(event) => setForm({ ...form, purchase_price: event.target.value })} /></label>
+            <label>Unit<select value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })}>{units.map((unit) => <option key={unit}>{unit}</option>)}</select></label>
+          </div>
           <label>Expiry date <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small><input type="date" value={form.expiry_date} onChange={(event) => setForm({ ...form, expiry_date: event.target.value })} /></label>
           <div className={styles.grid}>
             <label>{editingId ? 'Current stock' : 'Opening stock'}
@@ -376,7 +524,7 @@ export function ProductsPanel({
                 type="button"
                 onClick={fillGeneratedBarcode}
                 title="Generate EAN-13 barcode"
-                style={{ background: '#edfbf1', color: '#08a83f', padding: '0 10px', borderRadius: 8, fontWeight: 700, fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                className={`${styles.barcodeAction} ${styles.barcodeAuto}`}
               >
                 <Sparkles size={13} /> Auto
               </button>
@@ -384,46 +532,23 @@ export function ProductsPanel({
                 type="button"
                 onClick={() => setScanOpen(true)}
                 title="Scan barcode with camera"
-                style={{ background: '#eef5ff', color: '#1477e8', padding: '0 10px', borderRadius: 8, fontWeight: 700, fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                className={`${styles.barcodeAction} ${styles.barcodeScan}`}
               >
                 <Camera size={13} /> Scan
               </button>
             </div>
           </label>
-          <div className={styles.grid}>
-            <label>Unit<select value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })}>{units.map((unit) => <option key={unit}>{unit}</option>)}</select></label>
-            <label>Category
-              <select
-                value={form.category_id}
-                onChange={(event) => setForm({ ...form, category_id: event.target.value, subcategory_id: '' })}
-              >
-                <option value="">Uncategorised</option>
-                {mainCategories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-          </div>
-          {form.category_id && (
-            <label>
-              <span>Subcategory <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional, e.g. Daal Chana)</small></span>
-              <select
-                value={form.subcategory_id}
-                onChange={(event) => setForm({ ...form, subcategory_id: event.target.value })}
-                disabled={subcategoriesForForm.length === 0}
-              >
-                <option value="">{subcategoriesForForm.length ? 'None (main category only)' : 'No subcategories under this category yet'}</option>
-                {subcategoriesForForm.map((sub) => <option value={sub.id} key={sub.id}>{sub.name}</option>)}
-              </select>
-            </label>
-          )}
           <label>Product photo (optional)
             <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e: ChangeEvent<HTMLInputElement>) => setImageFile(e.target.files?.[0] ?? null)} />
           </label>
-          <button disabled={busy} className="green">{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add product'}</button>
-          {editingId && <button type="button" onClick={resetForm}>Cancel edit</button>}
+          <div className={styles.formActions}>
+            <button disabled={busy} className={`green ${styles.btnSubmit}`}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add product'}</button>
+            <button type="button" className={styles.btnCancel} onClick={resetForm}>{editingId ? 'Cancel edit' : 'Cancel'}</button>
+          </div>
         </form>
         <hr />
         <div className={styles.form}>
-          <label>New category / subcategory<input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="e.g. Daal or Daal Chana" /></label>
+          <label>Manage categories<input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="e.g. Daal or Daal Chana" /></label>
           <label>
             <span>Under parent category <small style={{ fontWeight: 400, color: '#7c899c' }}>(leave empty for main)</small></span>
             <select value={parentCategoryId} onChange={(event) => setParentCategoryId(event.target.value)}>
@@ -431,7 +556,7 @@ export function ProductsPanel({
               {mainCategories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
             </select>
           </label>
-          <button type="button" onClick={addCategory}>{parentCategoryId ? 'Add subcategory' : 'Add category'}</button>
+          <button type="button" className={styles.btnSecondary} onClick={addCategory}>{parentCategoryId ? '+ Add subcategory' : '+ Add category'}</button>
           <div className={styles.chips}>
             {categories.map((item) => {
               const parent = item.parent_id ? categoryById.get(item.parent_id) : undefined;

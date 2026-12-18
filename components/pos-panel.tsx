@@ -86,6 +86,9 @@ export function PosPanel({
   const [quickAdd, setQuickAdd] = useState<QuickAddDraft | null>(null);
   const [quickImageFile, setQuickImageFile] = useState<File | null>(null);
   const [quickAddError, setQuickAddError] = useState('');
+  const [quickAddingField, setQuickAddingField] = useState<'brand' | 'category' | 'subcategory' | null>(null);
+  const [quickInlineDraft, setQuickInlineDraft] = useState('');
+  const [customQuickBrands, setCustomQuickBrands] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const gunBuffer = useRef('');
@@ -95,26 +98,38 @@ export function PosPanel({
   const currency = shop?.currency ?? 'PKR';
 
   const inStockProducts = useMemo(() => products.filter((product) => product.stock_quantity > 0), [products]);
-  const categories = useMemo(
-    () => Array.from(new Set(
-      products.map((product) => product.parent_category_name ?? product.category_name).filter((name): name is string => Boolean(name)),
-    )).sort(),
-    [products],
-  );
-  const subcategories = useMemo(() => {
-    if (!activeCategory) return [];
-    return Array.from(new Set(
-      inStockProducts
-        .filter((p) => (p.parent_category_name ?? p.category_name) === activeCategory && p.subcategory_name)
-        .map((p) => p.subcategory_name as string),
-    )).sort();
-  }, [inStockProducts, activeCategory]);
   const brands = useMemo(
     () => Array.from(new Set(
       inStockProducts.map((p) => p.brand?.trim()).filter((b): b is string => Boolean(b)),
     )).sort(),
     [inStockProducts],
   );
+  const hasUnbrandedInStock = useMemo(
+    () => inStockProducts.some((p) => !p.brand?.trim()),
+    [inStockProducts],
+  );
+  const categories = useMemo(() => {
+    const pool = activeBrand
+      ? inStockProducts.filter((p) => activeBrand === '__loose__' ? !p.brand?.trim() : (p.brand?.trim() ?? '') === activeBrand)
+      : products;
+    return Array.from(new Set(
+      pool.map((product) => product.parent_category_name ?? product.category_name).filter((name): name is string => Boolean(name)),
+    )).sort();
+  }, [inStockProducts, products, activeBrand]);
+  const subcategories = useMemo(() => {
+    if (!activeCategory) return [];
+    return Array.from(new Set(
+      inStockProducts
+        .filter((p) => {
+          if (activeBrand) {
+            const matchesBrand = activeBrand === '__loose__' ? !p.brand?.trim() : (p.brand?.trim() ?? '') === activeBrand;
+            if (!matchesBrand) return false;
+          }
+          return (p.parent_category_name ?? p.category_name) === activeCategory && Boolean(p.subcategory_name);
+        })
+        .map((p) => p.subcategory_name as string),
+    )).sort();
+  }, [inStockProducts, activeCategory, activeBrand]);
   const mainCategories = useMemo(
     () => productCategories.filter((c) => !c.parent_id),
     [productCategories],
@@ -124,8 +139,12 @@ export function PosPanel({
     [productCategories, quickAdd?.category_id],
   );
   const brandSuggestions = useMemo(
-    () => Array.from(new Set(products.map((p) => p.brand?.trim()).filter((b): b is string => Boolean(b)))).sort(),
-    [products],
+    () => Array.from(new Set([
+      ...products.map((p) => p.brand?.trim()).filter((b): b is string => Boolean(b)),
+      ...customQuickBrands,
+      ...(quickAdd?.brand.trim() ? [quickAdd.brand.trim()] : []),
+    ])).sort(),
+    [products, customQuickBrands, quickAdd?.brand],
   );
 
   const visible = useMemo(() => {
@@ -134,9 +153,12 @@ export function PosPanel({
     if (!needle) {
       return inStockProducts.filter((product) => {
         const mainCat = product.parent_category_name ?? product.category_name;
+        if (activeBrand) {
+          const matchesBrand = activeBrand === '__loose__' ? !product.brand?.trim() : (product.brand?.trim() ?? '') === activeBrand;
+          if (!matchesBrand) return false;
+        }
         if (activeCategory && mainCat !== activeCategory) return false;
         if (activeSubcategory && product.subcategory_name !== activeSubcategory) return false;
-        if (activeBrand && (product.brand?.trim() ?? '') !== activeBrand) return false;
         return true;
       });
     }
@@ -442,6 +464,8 @@ export function PosPanel({
   function openQuickAdd(code: string) {
     setQuickAddError('');
     setQuickImageFile(null);
+    setQuickAddingField(null);
+    setQuickInlineDraft('');
     setQuickAdd({
       name: '',
       brand: '',
@@ -458,6 +482,62 @@ export function PosPanel({
       new_category: '',
       new_subcategory: '',
     });
+  }
+
+  async function saveQuickInlineClassification() {
+    const val = quickInlineDraft.trim();
+    if (!val || !quickAdd) return;
+    if (quickAddingField === 'brand') {
+      setCustomQuickBrands((prev) => Array.from(new Set([...prev, val])));
+      setQuickAdd({ ...quickAdd, brand: val });
+      setQuickAddingField(null);
+      setQuickInlineDraft('');
+      return;
+    }
+    if (!supabase || !shop) return;
+    if (quickAddingField === 'category') {
+      const existing = mainCategories.find((c) => c.name.toLowerCase() === val.toLowerCase());
+      if (existing) {
+        setQuickAdd({ ...quickAdd, category_id: existing.id, subcategory_id: '', new_category: '' });
+        setQuickAddingField(null);
+        setQuickInlineDraft('');
+        return;
+      }
+      setBusy(true);
+      const { data, error } = await supabase
+        .from('categories')
+        .insert({ shop_id: shop.shopId, name: val, parent_id: null })
+        .select('id')
+        .single();
+      setBusy(false);
+      if (error) { setQuickAddError(error.message); return; }
+      setQuickAdd({ ...quickAdd, category_id: data.id, subcategory_id: '', new_category: '' });
+      setQuickAddingField(null);
+      setQuickInlineDraft('');
+      await onProductAdded();
+      return;
+    }
+    if (quickAddingField === 'subcategory' && quickAdd.category_id) {
+      const existing = quickSubcategories.find((c) => c.name.toLowerCase() === val.toLowerCase());
+      if (existing) {
+        setQuickAdd({ ...quickAdd, subcategory_id: existing.id, new_subcategory: '' });
+        setQuickAddingField(null);
+        setQuickInlineDraft('');
+        return;
+      }
+      setBusy(true);
+      const { data, error } = await supabase
+        .from('categories')
+        .insert({ shop_id: shop.shopId, name: val, parent_id: quickAdd.category_id })
+        .select('id')
+        .single();
+      setBusy(false);
+      if (error) { setQuickAddError(error.message); return; }
+      setQuickAdd({ ...quickAdd, subcategory_id: data.id, new_subcategory: '' });
+      setQuickAddingField(null);
+      setQuickInlineDraft('');
+      await onProductAdded();
+    }
   }
 
   async function saveQuickProduct(e: FormEvent) {
@@ -929,24 +1009,82 @@ export function PosPanel({
           {message && <p className="pos-message">{message}</p>}
 
           <div className="pos-category-bar">
-            <b>Categories</b>
-            <div className="pos-category-carousel" aria-label="Product categories">
-              {categories.map((category) => (
-                <button
-                  key={category}
-                  type="button"
-                  className={activeCategory === category ? 'active' : ''}
-                  onClick={() => {
-                    const next = activeCategory === category ? '' : category;
-                    setActiveCategory(next);
-                    setActiveSubcategory('');
-                    setQuery('');
-                  }}
-                >
-                  {category}
-                </button>
-              ))}
+            {brands.length > 0 && (
+              <div className="pos-filter-first">
+                <b>Brands</b>
+                <div className="pos-category-carousel" aria-label="Brands">
+                  <button
+                    type="button"
+                    className={`pos-brand-pill ${!activeBrand ? 'active' : ''}`}
+                    onClick={() => { setActiveBrand(''); setQuery(''); }}
+                  >
+                    All
+                  </button>
+                  {brands.map((brand) => (
+                    <button
+                      key={brand}
+                      type="button"
+                      className={`pos-brand-pill ${activeBrand === brand ? 'active' : ''}`}
+                      onClick={() => {
+                        const nextBrand = activeBrand === brand ? '' : brand;
+                        setActiveBrand(nextBrand);
+                        setActiveCategory('');
+                        setActiveSubcategory('');
+                        setQuery('');
+                      }}
+                    >
+                      {brand}
+                    </button>
+                  ))}
+                  {hasUnbrandedInStock && (
+                    <button
+                      type="button"
+                      className={`pos-brand-pill ${activeBrand === '__loose__' ? 'active' : ''}`}
+                      onClick={() => {
+                        const nextBrand = activeBrand === '__loose__' ? '' : '__loose__';
+                        setActiveBrand(nextBrand);
+                        setActiveCategory('');
+                        setActiveSubcategory('');
+                        setQuery('');
+                      }}
+                    >
+                      Loose / Unbranded
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className={brands.length > 0 ? 'pos-filter-sub' : ''}>
+              <b>{activeBrand ? `${activeBrand === '__loose__' ? 'Loose' : activeBrand} Categories` : 'Categories'}</b>
+              <div className="pos-category-carousel" aria-label="Product categories">
+                {activeBrand && (
+                  <button
+                    type="button"
+                    className={!activeCategory ? 'active' : ''}
+                    onClick={() => { setActiveCategory(''); setActiveSubcategory(''); setQuery(''); }}
+                  >
+                    All {activeBrand === '__loose__' ? 'Loose' : activeBrand}
+                  </button>
+                )}
+                {categories.map((category) => (
+                  <button
+                    key={category}
+                    type="button"
+                    className={activeCategory === category ? 'active' : ''}
+                    onClick={() => {
+                      const next = activeCategory === category ? '' : category;
+                      setActiveCategory(next);
+                      setActiveSubcategory('');
+                      setQuery('');
+                    }}
+                  >
+                    {category}
+                  </button>
+                ))}
+              </div>
             </div>
+
             {subcategories.length > 0 && (
               <div className="pos-filter-sub">
                 <span>Subcategory</span>
@@ -971,31 +1109,6 @@ export function PosPanel({
                 </div>
               </div>
             )}
-            {brands.length > 0 && (
-              <div className="pos-filter-sub">
-                <span>Brands</span>
-                <div className="pos-category-carousel" aria-label="Brands">
-                  {activeBrand && (
-                    <button
-                      type="button"
-                      onClick={() => { setActiveBrand(''); setQuery(''); }}
-                    >
-                      All brands
-                    </button>
-                  )}
-                  {brands.map((brand) => (
-                    <button
-                      key={brand}
-                      type="button"
-                      className={`pos-brand-pill ${activeBrand === brand ? 'active' : ''}`}
-                      onClick={() => { setActiveBrand(activeBrand === brand ? '' : brand); setQuery(''); }}
-                    >
-                      {brand}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="product-list" style={{ marginTop: 16 }}>
@@ -1004,8 +1117,8 @@ export function PosPanel({
                 {query
                   ? `Search results (${visible.length})`
                   : activeCategory || activeBrand
-                    ? `${[activeCategory, activeSubcategory, activeBrand].filter(Boolean).join(' · ')} (${visible.length})`
-                    : 'Select a category or brand'}
+                    ? `${[activeBrand === '__loose__' ? 'Loose' : activeBrand, activeCategory, activeSubcategory].filter(Boolean).join(' · ')} (${visible.length})`
+                    : 'Select a brand or category'}
               </b>
               <button type="button" style={{ color: 'var(--green)', fontSize: 12, fontWeight: 700 }} onClick={() => { location.href = '/products'; }}>
                 Manage products
@@ -1370,28 +1483,103 @@ export function PosPanel({
             <h2 style={{ margin: '4px 0 12px' }}>Add to catalogue & bill</h2>
             {quickAddError && <p className="pos-message" style={{ margin: '0 0 12px' }}>{quickAddError}</p>}
             <form className="stack-form" onSubmit={saveQuickProduct}>
-              <div className="two-col">
-                <label>Product name
-                  <input
-                    required
-                    autoFocus
-                    placeholder="e.g. Rafhan Cornflour 275g"
-                    value={quickAdd.name}
-                    onChange={(e) => setQuickAdd({ ...quickAdd, name: e.target.value })}
-                  />
-                </label>
-                <label>Brand <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small>
-                  <input
-                    list="framex-pos-brand-suggestions"
-                    placeholder="e.g. Rafhan, Knorr"
+              <label>Product name
+                <input
+                  required
+                  autoFocus
+                  placeholder="e.g. Rafhan Cornflour 275g"
+                  value={quickAdd.name}
+                  onChange={(e) => setQuickAdd({ ...quickAdd, name: e.target.value })}
+                />
+              </label>
+
+              <div className="pos-class-box">
+                <div className="pos-class-step">
+                  <div className="pos-class-head">
+                    <span><b>1</b> Brand <small>(or Loose)</small></span>
+                    <button type="button" className="pos-inline-add-btn" onClick={() => { setQuickAddingField('brand'); setQuickInlineDraft(''); }}>+ Add brand</button>
+                  </div>
+                  <select
+                    aria-label="Brand"
                     value={quickAdd.brand}
                     onChange={(e) => setQuickAdd({ ...quickAdd, brand: e.target.value })}
-                  />
-                </label>
+                  >
+                    <option value="">No Brand / Loose Item</option>
+                    {brandSuggestions.map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                  {quickAddingField === 'brand' && (
+                    <div className="pos-inline-add-row">
+                      <input
+                        autoFocus
+                        placeholder="New brand (e.g. Rafhan)"
+                        value={quickInlineDraft}
+                        onChange={(e) => setQuickInlineDraft(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveQuickInlineClassification(); } }}
+                      />
+                      <button type="button" className="pos-inline-save-btn" onClick={saveQuickInlineClassification}>Save</button>
+                      <button type="button" className="pos-inline-cancel-btn" onClick={() => setQuickAddingField(null)}>Cancel</button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pos-class-step">
+                  <div className="pos-class-head">
+                    <span><b>2</b> Category</span>
+                    <button type="button" className="pos-inline-add-btn" onClick={() => { setQuickAddingField('category'); setQuickInlineDraft(''); }}>+ Add category</button>
+                  </div>
+                  <select
+                    aria-label="Category"
+                    value={quickAdd.category_id}
+                    onChange={(e) => setQuickAdd({ ...quickAdd, category_id: e.target.value, subcategory_id: '', new_category: '', new_subcategory: '' })}
+                  >
+                    <option value="">Uncategorised</option>
+                    {mainCategories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+                  </select>
+                  {quickAddingField === 'category' && (
+                    <div className="pos-inline-add-row">
+                      <input
+                        autoFocus
+                        placeholder="New category (e.g. Custard, Daal)"
+                        value={quickInlineDraft}
+                        onChange={(e) => setQuickInlineDraft(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveQuickInlineClassification(); } }}
+                      />
+                      <button type="button" className="pos-inline-save-btn" onClick={saveQuickInlineClassification}>Save</button>
+                      <button type="button" className="pos-inline-cancel-btn" onClick={() => setQuickAddingField(null)}>Cancel</button>
+                    </div>
+                  )}
+                </div>
+
+                {quickAdd.category_id && (
+                  <div className="pos-class-step">
+                    <div className="pos-class-head">
+                      <span><b className="opt">3</b> Subcategory <small>(optional)</small></span>
+                      <button type="button" className="pos-inline-add-btn" onClick={() => { setQuickAddingField('subcategory'); setQuickInlineDraft(''); }}>+ Add sub</button>
+                    </div>
+                    <select
+                      aria-label="Subcategory"
+                      value={quickAdd.subcategory_id}
+                      onChange={(e) => setQuickAdd({ ...quickAdd, subcategory_id: e.target.value, new_subcategory: '' })}
+                    >
+                      <option value="">None (main category only)</option>
+                      {quickSubcategories.map((sub) => <option value={sub.id} key={sub.id}>{sub.name}</option>)}
+                    </select>
+                    {quickAddingField === 'subcategory' && (
+                      <div className="pos-inline-add-row">
+                        <input
+                          autoFocus
+                          placeholder="New subcategory (e.g. Daal Chana)"
+                          value={quickInlineDraft}
+                          onChange={(e) => setQuickInlineDraft(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveQuickInlineClassification(); } }}
+                        />
+                        <button type="button" className="pos-inline-save-btn" onClick={saveQuickInlineClassification}>Save</button>
+                        <button type="button" className="pos-inline-cancel-btn" onClick={() => setQuickAddingField(null)}>Cancel</button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-              <datalist id="framex-pos-brand-suggestions">
-                {brandSuggestions.map((b) => <option key={b} value={b} />)}
-              </datalist>
 
               <div className="two-col">
                 <label>Sale price (Retail)
@@ -1479,64 +1667,11 @@ export function PosPanel({
                 </div>
               </label>
 
-              <div className="two-col">
-                <label>Unit
-                  <select value={quickAdd.unit} onChange={(e) => setQuickAdd({ ...quickAdd, unit: e.target.value })}>
-                    {PRODUCT_UNITS.map((unit) => <option key={unit}>{unit}</option>)}
-                  </select>
-                </label>
-                <label>Category
-                  <select
-                    value={quickAdd.category_id}
-                    onChange={(e) => setQuickAdd({ ...quickAdd, category_id: e.target.value, subcategory_id: '', new_category: '', new_subcategory: '' })}
-                  >
-                    <option value="">Uncategorised</option>
-                    {mainCategories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-                  </select>
-                </label>
-              </div>
-
-              {quickAdd.category_id ? (
-                <div className="two-col">
-                  <label>Subcategory <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small>
-                    <select
-                      value={quickAdd.subcategory_id}
-                      onChange={(e) => setQuickAdd({ ...quickAdd, subcategory_id: e.target.value, new_subcategory: '' })}
-                    >
-                      <option value="">None (main category only)</option>
-                      {quickSubcategories.map((sub) => <option value={sub.id} key={sub.id}>{sub.name}</option>)}
-                    </select>
-                  </label>
-                  {!quickAdd.subcategory_id && (
-                    <label>Or new subcategory
-                      <input
-                        placeholder="e.g. Daal Chana"
-                        value={quickAdd.new_subcategory}
-                        onChange={(e) => setQuickAdd({ ...quickAdd, new_subcategory: e.target.value })}
-                      />
-                    </label>
-                  )}
-                </div>
-              ) : (
-                <div className="two-col">
-                  <label>Or create new category
-                    <input
-                      placeholder="e.g. Daal, Spices"
-                      value={quickAdd.new_category}
-                      onChange={(e) => setQuickAdd({ ...quickAdd, new_category: e.target.value })}
-                    />
-                  </label>
-                  {quickAdd.new_category.trim() && (
-                    <label>Subcategory <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small>
-                      <input
-                        placeholder="e.g. Daal Chana"
-                        value={quickAdd.new_subcategory}
-                        onChange={(e) => setQuickAdd({ ...quickAdd, new_subcategory: e.target.value })}
-                      />
-                    </label>
-                  )}
-                </div>
-              )}
+              <label>Unit
+                <select value={quickAdd.unit} onChange={(e) => setQuickAdd({ ...quickAdd, unit: e.target.value })}>
+                  {PRODUCT_UNITS.map((unit) => <option key={unit}>{unit}</option>)}
+                </select>
+              </label>
 
               <label>Product photo (optional)
                 <input

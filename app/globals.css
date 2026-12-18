@@ -569,9 +569,22 @@
 .receipt-item.is-returned{opacity:.72}
 .receipt-strike{text-decoration:line-through}
 .receipt-ret-tag{display:block;color:#b82828;font-size:8px!important;font-weight:800;margin-top:1px}
+.pos-filter-first>b,.pos-category-bar>b{display:block;font:700 13px Manrope;margin-bottom:8px}
 .pos-filter-sub{margin-top:9px;padding-top:9px;border-top:1px dashed #d6e4dc}
-.pos-filter-sub>span{display:block;font-size:11px;font-weight:700;color:#627289;margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px}
+.pos-filter-sub>b,.pos-filter-sub>span{display:block;font-size:11px;font-weight:700;color:#627289;margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px}
 .pos-brand-pill.active{background:#1477e8!important;border-color:#1477e8!important;color:#fff!important}
+.pos-class-box{background:#f7fbf8;border:1px solid #d7ebdd;border-radius:14px;padding:12px;display:grid;gap:10px}
+.pos-class-step{display:grid;gap:6px}
+.pos-class-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pos-class-head>span{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:#354762}
+.pos-class-head>span>small{font-weight:400;color:#7c899c}
+.pos-class-head>span>b{width:19px;height:19px;border-radius:999px;background:#08a83f;color:#fff;font-size:10px;font-weight:800;display:grid;place-items:center}
+.pos-class-head>span>b.opt{background:#eef5ff;color:#1468c8;border:1px solid #cfe2ff}
+.pos-inline-add-btn{display:inline-flex;align-items:center;gap:4px;background:#eef5ff;color:#1468c8;border:1px solid #cfe2ff;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:800;white-space:nowrap}
+.pos-inline-add-row{display:flex;gap:6px;align-items:center}
+.pos-inline-add-row input{flex:1;min-width:0;padding:8px 10px!important;font-size:12px}
+.pos-inline-save-btn{background:#08a83f;color:#fff;border-radius:9px;padding:8px 12px;font-size:11px;font-weight:800;white-space:nowrap}
+.pos-inline-cancel-btn{background:#f2f5f9;color:#526179;border:1px solid #dce4ee;border-radius:9px;padding:8px 10px;font-size:11px;font-weight:700;white-space:nowrap}
 .edit-bill-banner{
   display:flex;
   justify-content:space-between;
