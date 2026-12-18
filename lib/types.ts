@@ -1,9 +1,10 @@
-export type Category = { id: string; name: string };
+export type Category = { id: string; name: string; parent_id?: string | null };
 
 export type Product = {
   id: string;
   name: string;
   barcode: string | null;
+  brand?: string | null;
   sale_price: number;
   wholesale_price: number;
   purchase_price: number;
@@ -12,6 +13,8 @@ export type Product = {
   unit: string;
   category_id: string | null;
   category_name: string | null;
+  parent_category_name?: string | null;
+  subcategory_name?: string | null;
   image_url: string | null;
   expiry_date?: string | null;
 };

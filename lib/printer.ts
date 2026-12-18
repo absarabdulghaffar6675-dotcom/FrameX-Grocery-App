@@ -12,12 +12,31 @@ export type ReceiptPayload = {
     item_count?: number;
     returned_amount?: number;
   };
-  items: { name: string; qty: number; unit?: string; rateUnit?: string; unitPrice: number; lineTotal: number }[];
+  items: { name: string; qty: number; returnedQty?: number; unit?: string; rateUnit?: string; unitPrice: number; lineTotal: number }[];
   customerName?: string | null;
   customerPhone?: string | null;
   cashGiven?: number;
   changeDue?: number;
 };
+
+export function summarizeReceiptItem(item: ReceiptPayload['items'][number]) {
+  const returnedQty = Math.min(item.qty, Math.max(0, Number(item.returnedQty ?? 0)));
+  const netQty = Math.max(0, Number((item.qty - returnedQty).toFixed(3)));
+  const refundedAmount = returnedQty > 0
+    ? Math.min(item.lineTotal, Math.round(item.unitPrice * returnedQty * 100) / 100)
+    : 0;
+  const netLineTotal = netQty <= 0
+    ? 0
+    : Math.max(0, Math.round((item.lineTotal - refundedAmount) * 100) / 100);
+  return {
+    returnedQty,
+    netQty,
+    refundedAmount,
+    netLineTotal,
+    fullyReturned: returnedQty > 0 && netQty <= 0,
+    partiallyReturned: returnedQty > 0 && netQty > 0,
+  };
+}
 
 type BluetoothLikeCharacteristic = {
   properties: { write?: boolean; writeWithoutResponse?: boolean; writeWithResponse?: boolean };
@@ -102,9 +121,17 @@ export function buildEscPosReceiptBytes(payload: ReceiptPayload): Uint8Array {
   lines.push(divider);
 
   for (const item of payload.items) {
+    const info = summarizeReceiptItem(item);
     lines.push(sanitizeEscPosText(item.name).slice(0, 32));
-    const left = `  ${formatQtyNum(item.qty)}${item.unit ? ` ${item.unit}` : ''} x ${formatPriceNum(item.unitPrice)}${item.rateUnit ? `/${item.rateUnit}` : ''}`;
-    lines.push(padLine(left, formatPriceNum(item.lineTotal)));
+    if (info.fullyReturned) {
+      lines.push(padLine(`  RETURNED (${formatQtyNum(info.returnedQty)}${item.unit ? ` ${item.unit}` : ''})`, '0'));
+    } else {
+      const left = `  ${formatQtyNum(info.netQty)}${item.unit ? ` ${item.unit}` : ''} x ${formatPriceNum(item.unitPrice)}${item.rateUnit ? `/${item.rateUnit}` : ''}`;
+      lines.push(padLine(left, formatPriceNum(info.netLineTotal)));
+      if (info.partiallyReturned) {
+        lines.push(sanitizeEscPosText(`  (Returned: ${formatQtyNum(info.returnedQty)}${item.unit ? ` ${item.unit}` : ''})`));
+      }
+    }
   }
 
   lines.push(divider);

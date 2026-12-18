@@ -565,6 +565,13 @@
   -moz-appearance:textfield;
 }
 .rate-entry input::-webkit-outer-spin-button,.rate-entry input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.receipt-return-banner{background:#ffecec;color:#a82424;border:1px dashed #d65a5a;padding:4px 6px;margin:4px 0;font-size:9px;font-weight:800;text-align:center}
+.receipt-item.is-returned{opacity:.72}
+.receipt-strike{text-decoration:line-through}
+.receipt-ret-tag{display:block;color:#b82828;font-size:8px!important;font-weight:800;margin-top:1px}
+.pos-filter-sub{margin-top:9px;padding-top:9px;border-top:1px dashed #d6e4dc}
+.pos-filter-sub>span{display:block;font-size:11px;font-weight:700;color:#627289;margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px}
+.pos-brand-pill.active{background:#1477e8!important;border-color:#1477e8!important;color:#fff!important}
 .edit-bill-banner{
   display:flex;
   justify-content:space-between;

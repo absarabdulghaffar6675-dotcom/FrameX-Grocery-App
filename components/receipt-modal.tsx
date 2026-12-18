@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { Bluetooth, ClipboardPenLine, MessageCircle, Printer, X } from 'lucide-react';
 import { money } from '../lib/format';
-import { getConnectedPrinterName, isWebBluetoothSupported, printViaBluetooth, type ReceiptPayload } from '../lib/printer';
+import { getConnectedPrinterName, isWebBluetoothSupported, printViaBluetooth, summarizeReceiptItem, type ReceiptPayload } from '../lib/printer';
 
 export function ReceiptModal({
   payload,
@@ -19,6 +19,11 @@ export function ReceiptModal({
 }) {
   const [btStatus, setBtStatus] = useState(getConnectedPrinterName() ? `Connected: ${getConnectedPrinterName()}` : '');
   const [busy, setBusy] = useState(false);
+
+  const returnedTotal = Number(payload.sale.returned_amount ?? 0);
+  const hasReturn = returnedTotal > 0 || payload.items.some((item) => (item.returnedQty ?? 0) > 0);
+  const netBillTotal = Math.max(0, payload.sale.total - returnedTotal);
+  const activeItemCount = payload.items.filter((item) => summarizeReceiptItem(item).netQty > 0).length;
 
   async function handleBluetoothPrint() {
     setBusy(true);
@@ -37,16 +42,25 @@ export function ReceiptModal({
     const suppliedPhone = (payload.customerPhone || '').replace(/\D/g, '');
     if (!suppliedPhone) { setBtStatus('Enter the customer phone number in POS before completing the sale.'); return; }
     const phone = suppliedPhone.startsWith('0') ? `92${suppliedPhone.slice(1)}` : suppliedPhone;
-    const itemLines = payload.items.map((item) => `${item.name}\n${item.qty} ${item.unit || ''} × ${item.unitPrice.toLocaleString()}${item.rateUnit ? `/${item.rateUnit}` : ''} = ${item.lineTotal.toLocaleString()}`);
+    const itemLines = payload.items.map((item) => {
+      const info = summarizeReceiptItem(item);
+      if (info.fullyReturned) {
+        return `~${item.name}~\nRETURNED (${info.returnedQty} ${item.unit || ''}) = 0`;
+      }
+      if (info.partiallyReturned) {
+        return `${item.name}\n${info.netQty} ${item.unit || ''} (Ret ${info.returnedQty}) × ${item.unitPrice.toLocaleString()}${item.rateUnit ? `/${item.rateUnit}` : ''} = ${info.netLineTotal.toLocaleString()}`;
+      }
+      return `${item.name}\n${item.qty} ${item.unit || ''} × ${item.unitPrice.toLocaleString()}${item.rateUnit ? `/${item.rateUnit}` : ''} = ${item.lineTotal.toLocaleString()}`;
+    });
     const lines = [
       `*${payload.shop.shopName}*`, payload.shop.shopAddress || '', payload.shop.shopPhone ? `Ph: ${payload.shop.shopPhone}` : '',
       '────────────────', `*BILL NO:* #${payload.sale.receipt_number}`, `*DATE:* ${new Date(payload.sale.created_at).toLocaleString()}`, 'STAFF: CASHIER', `Customer: ${payload.customerName || 'Walk-in customer'}`,
-      '────────────────', ...itemLines, '────────────────', `Items: ${payload.items.length}`, `Subtotal: ${money(payload.sale.subtotal, payload.shop.currency)}`,
+      '────────────────', ...itemLines, '────────────────', `Items: ${activeItemCount}`, `Subtotal: ${money(payload.sale.subtotal, payload.shop.currency)}`,
       payload.sale.discount > 0 ? `Discount: - ${money(payload.sale.discount, payload.shop.currency)}` : '',
       payload.sale.tax > 0 ? `Tax: ${money(payload.sale.tax, payload.shop.currency)}` : '',
-      `*TOTAL: ${money(payload.sale.total, payload.shop.currency)}*`,
-      (payload.sale.returned_amount ?? 0) > 0 ? `Returned: - ${money(payload.sale.returned_amount ?? 0, payload.shop.currency)}` : '',
-      (payload.sale.returned_amount ?? 0) > 0 ? `*NET TOTAL: ${money(Math.max(0, payload.sale.total - (payload.sale.returned_amount ?? 0)), payload.shop.currency)}*` : '',
+      hasReturn ? `Original Total: ${money(payload.sale.total, payload.shop.currency)}` : `*TOTAL: ${money(payload.sale.total, payload.shop.currency)}*`,
+      hasReturn ? `Returned: - ${money(returnedTotal, payload.shop.currency)}` : '',
+      hasReturn ? `*UPDATED BILL TOTAL: ${money(netBillTotal, payload.shop.currency)}*` : '',
       `Payment: ${payload.sale.payment_method}`,
       (payload.cashGiven ?? 0) > 0 ? `Cash Given: ${money(payload.cashGiven!, payload.shop.currency)}` : '',
       (payload.cashGiven ?? 0) > 0 ? `Change Back: ${money(payload.changeDue ?? 0, payload.shop.currency)}` : '',
@@ -74,22 +88,38 @@ export function ReceiptModal({
             <span>METHOD: {payload.sale.payment_method}</span>
           </div>
           <p className="receipt-customer"><span>Customer: {payload.customerName || 'Walk-in customer'}</span><span>{payload.customerPhone || ''}</span></p>
+          {hasReturn && (
+            <div className="receipt-return-banner">
+              {netBillTotal <= 0 ? 'FULL RETURN · UPDATED BILL: Rs. 0' : `RETURN ADJUSTED · NOW YOUR BILL: ${money(netBillTotal, payload.shop.currency)}`}
+            </div>
+          )}
           <div className="receipt-rule" />
           <div className="receipt-columns receipt-column-head"><span>Item</span><span>Qty</span><span>Price</span><span>Total</span></div>
           <div className="receipt-rule" />
           <div className="receipt-items">
-            {payload.items.map((item, idx) => (
-              <div key={idx} className="receipt-columns receipt-item">
-                <span>{item.name}</span>
-                <span className="receipt-qty-unit">{item.qty} {item.unit || ''}</span>
-                <span>{item.unitPrice.toLocaleString()}{item.rateUnit ? `/${item.rateUnit}` : ''}</span>
-                <b>{item.lineTotal.toLocaleString()}</b>
-              </div>
-            ))}
+            {payload.items.map((item, idx) => {
+              const info = summarizeReceiptItem(item);
+              return (
+                <div key={idx} className={`receipt-columns receipt-item ${info.fullyReturned ? 'is-returned' : info.partiallyReturned ? 'is-partial-return' : ''}`}>
+                  <span>
+                    <span className={info.fullyReturned ? 'receipt-strike' : ''}>{item.name}</span>
+                    {info.fullyReturned && (
+                      <small className="receipt-ret-tag">RETURNED ({info.returnedQty} {item.unit || ''})</small>
+                    )}
+                    {info.partiallyReturned && (
+                      <small className="receipt-ret-tag">Returned {info.returnedQty} of {item.qty} {item.unit || ''}</small>
+                    )}
+                  </span>
+                  <span className="receipt-qty-unit">{info.netQty} {item.unit || ''}</span>
+                  <span>{item.unitPrice.toLocaleString()}{item.rateUnit ? `/${item.rateUnit}` : ''}</span>
+                  <b>{info.netLineTotal.toLocaleString()}</b>
+                </div>
+              );
+            })}
           </div>
           <div className="receipt-rule" />
           <div className="receipt-totals">
-            <div><span>Items:</span><span>{payload.items.length}</span></div>
+            <div><span>Items:</span><span>{activeItemCount}</span></div>
             <div><span>Subtotal:</span><span>{money(payload.sale.subtotal, payload.shop.currency)}</span></div>
             {payload.sale.discount > 0 && (
               <div><span>Discount:</span><span>- {money(payload.sale.discount, payload.shop.currency)}</span></div>
@@ -97,12 +127,14 @@ export function ReceiptModal({
             {payload.sale.tax > 0 && (
               <div><span>Tax:</span><span>{money(payload.sale.tax, payload.shop.currency)}</span></div>
             )}
-            <div className="receipt-grand"><b>Total:</b><b>{money(payload.sale.total, payload.shop.currency)}</b></div>
-            {(payload.sale.returned_amount ?? 0) > 0 && (
+            {hasReturn ? (
               <>
-                <div><span>Returned:</span><span>- {money(payload.sale.returned_amount ?? 0, payload.shop.currency)}</span></div>
-                <div className="receipt-grand"><b>Net Total:</b><b>{money(Math.max(0, payload.sale.total - (payload.sale.returned_amount ?? 0)), payload.shop.currency)}</b></div>
+                <div><span>Original Total:</span><span>{money(payload.sale.total, payload.shop.currency)}</span></div>
+                <div><span>Returned:</span><span>- {money(returnedTotal, payload.shop.currency)}</span></div>
+                <div className="receipt-grand"><b>Updated Bill Total:</b><b>{money(netBillTotal, payload.shop.currency)}</b></div>
               </>
+            ) : (
+              <div className="receipt-grand"><b>Total:</b><b>{money(payload.sale.total, payload.shop.currency)}</b></div>
             )}
             <div><span>PAYMENT</span><span>{payload.sale.payment_method}</span></div>
             {(payload.cashGiven ?? 0) > 0 && (

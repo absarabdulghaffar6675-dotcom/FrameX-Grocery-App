@@ -11,6 +11,7 @@ import styles from '../app/products/products.module.css';
 
 const blank = {
   name: '',
+  brand: '',
   barcode: '',
   sale_price: '',
   wholesale_price: '',
@@ -19,6 +20,7 @@ const blank = {
   minimum_stock: '0',
   unit: 'piece',
   category_id: '',
+  subcategory_id: '',
   image_url: '',
   expiry_date: '',
 };
@@ -42,6 +44,7 @@ export function ProductsPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [category, setCategory] = useState('');
+  const [parentCategoryId, setParentCategoryId] = useState('');
   const [query, setQuery] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -58,8 +61,27 @@ export function ProductsPanel({
     }
   }, [initialBarcode, editingId]);
 
+  const mainCategories = useMemo(
+    () => categories.filter((c) => !c.parent_id),
+    [categories],
+  );
+  const categoryById = useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
+    [categories],
+  );
+  const subcategoriesForForm = useMemo(
+    () => (form.category_id ? categories.filter((c) => c.parent_id === form.category_id) : []),
+    [categories, form.category_id],
+  );
+  const brandSuggestions = useMemo(
+    () => Array.from(new Set(products.map((p) => p.brand?.trim()).filter((b): b is string => Boolean(b)))).sort(),
+    [products],
+  );
+
   const visible = useMemo(
-    () => products.filter((product) => `${product.name} ${product.barcode ?? ''} ${product.category_name ?? ''}`.toLowerCase().includes(query.toLowerCase())),
+    () => products.filter((product) =>
+      `${product.name} ${product.brand ?? ''} ${product.barcode ?? ''} ${product.category_name ?? ''} ${product.parent_category_name ?? ''} ${product.subcategory_name ?? ''}`.toLowerCase().includes(query.toLowerCase()),
+    ),
     [products, query],
   );
   const allVisibleSelected = visible.length > 0 && visible.every((p) => selectedIds.includes(p.id));
@@ -84,11 +106,15 @@ export function ProductsPanel({
   const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
 
   function startEdit(product: Product) {
+    const matchedCat = product.category_id ? categoryById.get(product.category_id) : undefined;
+    const parentId = matchedCat?.parent_id ? matchedCat.parent_id : (product.category_id ?? '');
+    const subId = matchedCat?.parent_id ? matchedCat.id : '';
     setShowEditor(true);
     setEditingId(product.id);
     setImageFile(null);
     setForm({
       name: product.name,
+      brand: product.brand ?? '',
       barcode: product.barcode ?? '',
       sale_price: String(product.sale_price),
       wholesale_price: product.wholesale_price > 0 ? String(product.wholesale_price) : '',
@@ -96,7 +122,8 @@ export function ProductsPanel({
       stock_quantity: String(product.stock_quantity),
       minimum_stock: String(product.minimum_stock),
       unit: product.unit,
-      category_id: product.category_id ?? '',
+      category_id: parentId,
+      subcategory_id: subId,
       image_url: product.image_url ?? '',
       expiry_date: product.expiry_date ?? '',
     });
@@ -138,8 +165,9 @@ export function ProductsPanel({
 
     const payload = {
       shop_id: shopId,
-      category_id: form.category_id || null,
+      category_id: form.subcategory_id || form.category_id || null,
       name: form.name.trim(),
+      brand: form.brand.trim() || null,
       barcode: resolvedBarcode,
       sale_price: Number(form.sale_price),
       wholesale_price: Number(form.wholesale_price || 0),
@@ -171,7 +199,11 @@ export function ProductsPanel({
 
   async function addCategory() {
     if (!supabase || !category.trim()) return;
-    const { error } = await supabase.from('categories').insert({ shop_id: shopId, name: category.trim() });
+    const { error } = await supabase.from('categories').insert({
+      shop_id: shopId,
+      name: category.trim(),
+      parent_id: parentCategoryId || null,
+    });
     if (error) {
       setMessage(error.message);
       return;
@@ -267,7 +299,7 @@ export function ProductsPanel({
                 : <span className={styles.avatar}>{product.name.slice(0, 1).toUpperCase()}</span>}
               <span className={styles.prodText}>
                 <b>{product.name}</b>
-                <small>{product.category_name || 'Uncategorised'} · {product.barcode || 'No barcode'} · {product.unit}</small>
+                <small>{product.brand ? `${product.brand} · ` : ''}{product.category_name || 'Uncategorised'} · {product.barcode || 'No barcode'} · {product.unit}</small>
               </span>
             </span>
             <span className={styles.catCol}>{product.category_name || 'Uncategorised'}</span>
@@ -304,7 +336,21 @@ export function ProductsPanel({
         <p className="eyebrow">{editingId ? 'EDIT PRODUCT' : 'ADD PRODUCT'}</p>
         <h2>{editingId ? 'Update catalogue item' : 'Add to inventory'}</h2>
         <form className={styles.form} onSubmit={saveProduct}>
-          <label>Product name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+          <div className={styles.grid}>
+            <label>Product name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+            <label>
+              <span>Brand <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small></span>
+              <input
+                list="framex-brand-suggestions"
+                placeholder="e.g. Rafhan, Knorr"
+                value={form.brand}
+                onChange={(event) => setForm({ ...form, brand: event.target.value })}
+              />
+            </label>
+          </div>
+          <datalist id="framex-brand-suggestions">
+            {brandSuggestions.map((b) => <option key={b} value={b} />)}
+          </datalist>
           <div className={styles.grid}>
             <label>Sale price (Retail)<input required min="0" step="0.01" type="number" value={form.sale_price} onChange={(event) => setForm({ ...form, sale_price: event.target.value })} /></label>
             <label>Wholesale rate<input min="0" step="0.01" type="number" placeholder="Optional" value={form.wholesale_price} onChange={(event) => setForm({ ...form, wholesale_price: event.target.value })} /></label>
@@ -347,12 +393,28 @@ export function ProductsPanel({
           <div className={styles.grid}>
             <label>Unit<select value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })}>{units.map((unit) => <option key={unit}>{unit}</option>)}</select></label>
             <label>Category
-              <select value={form.category_id} onChange={(event) => setForm({ ...form, category_id: event.target.value })}>
+              <select
+                value={form.category_id}
+                onChange={(event) => setForm({ ...form, category_id: event.target.value, subcategory_id: '' })}
+              >
                 <option value="">Uncategorised</option>
-                {categories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+                {mainCategories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
               </select>
             </label>
           </div>
+          {form.category_id && (
+            <label>
+              <span>Subcategory <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional, e.g. Daal Chana)</small></span>
+              <select
+                value={form.subcategory_id}
+                onChange={(event) => setForm({ ...form, subcategory_id: event.target.value })}
+                disabled={subcategoriesForForm.length === 0}
+              >
+                <option value="">{subcategoriesForForm.length ? 'None (main category only)' : 'No subcategories under this category yet'}</option>
+                {subcategoriesForForm.map((sub) => <option value={sub.id} key={sub.id}>{sub.name}</option>)}
+              </select>
+            </label>
+          )}
           <label>Product photo (optional)
             <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e: ChangeEvent<HTMLInputElement>) => setImageFile(e.target.files?.[0] ?? null)} />
           </label>
@@ -361,15 +423,25 @@ export function ProductsPanel({
         </form>
         <hr />
         <div className={styles.form}>
-          <label>New category<input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="e.g. Drinks" /></label>
-          <button type="button" onClick={addCategory}>Add category</button>
+          <label>New category / subcategory<input value={category} onChange={(event) => setCategory(event.target.value)} placeholder="e.g. Daal or Daal Chana" /></label>
+          <label>
+            <span>Under parent category <small style={{ fontWeight: 400, color: '#7c899c' }}>(leave empty for main)</small></span>
+            <select value={parentCategoryId} onChange={(event) => setParentCategoryId(event.target.value)}>
+              <option value="">Main category (top level)</option>
+              {mainCategories.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={addCategory}>{parentCategoryId ? 'Add subcategory' : 'Add category'}</button>
           <div className={styles.chips}>
-            {categories.map((item) => (
-              <span key={item.id}>
-                {item.name}
-                <button type="button" onClick={() => removeCategory(item.id)}>×</button>
-              </span>
-            ))}
+            {categories.map((item) => {
+              const parent = item.parent_id ? categoryById.get(item.parent_id) : undefined;
+              return (
+                <span key={item.id}>
+                  {parent ? `${parent.name} › ${item.name}` : item.name}
+                  <button type="button" onClick={() => removeCategory(item.id)}>×</button>
+                </span>
+              );
+            })}
           </div>
         </div>
       </aside>}
@@ -414,7 +486,9 @@ export function InventoryPanel({
     return total;
   }, {});
   const visible = useMemo(
-    () => products.filter((product) => `${product.name} ${product.barcode ?? ''} ${product.category_name ?? ''}`.toLowerCase().includes(query.toLowerCase())),
+    () => products.filter((product) =>
+      `${product.name} ${product.brand ?? ''} ${product.barcode ?? ''} ${product.category_name ?? ''}`.toLowerCase().includes(query.toLowerCase()),
+    ),
     [products, query],
   );
   return (
@@ -437,7 +511,7 @@ export function InventoryPanel({
                   : <span className={styles.avatar}>{product.name.slice(0, 1).toUpperCase()}</span>}
                 <span className={styles.prodText}>
                   <b>{product.name}</b>
-                  <small>{product.category_name || 'Uncategorised'} · {product.unit} · Rs. {product.sale_price.toLocaleString()}</small>
+                  <small>{product.brand ? `${product.brand} · ` : ''}{product.category_name || 'Uncategorised'} · {product.unit} · Rs. {product.sale_price.toLocaleString()}</small>
                 </span>
               </span>
               <span className={`${styles.stockMeta} ${product.stock_quantity <= product.minimum_stock ? styles.low : ''}`}>

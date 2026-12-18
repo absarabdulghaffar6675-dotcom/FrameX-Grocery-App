@@ -3,7 +3,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { BarChart3, Download, ReceiptText, RotateCcw, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
 import { buildCsv, buildExcelWorkbookXml, downloadTextFile } from '../lib/export';
 import { daysAgo, money, todayIsoDate } from '../lib/format';
-import { loadExpenses, loadReturnItemsForSales, loadSaleItems, loadSales } from '../lib/shop';
+import { loadExpenses, loadReturnItemsForSales, loadSaleItems, loadSales, toReceiptItems } from '../lib/shop';
 import { summarizeSalesWithReturns, type ReturnItemSummary } from '../lib/sales-summary';
 import { supabase } from '../lib/supabase/client';
 import type { ReceiptPayload } from '../lib/printer';
@@ -138,13 +138,7 @@ export function ReportsPanel({
     onOpenReceipt({
       shop,
       sale,
-      items: items.map((i) => ({
-        name: i.product_name,
-        qty: i.quantity,
-        unit: products.find((p) => p.id === i.product_id)?.unit,
-        unitPrice: i.unit_price,
-        lineTotal: i.line_total,
-      })),
+      items: toReceiptItems(items, products),
       customerName: customer?.name ?? null,
       customerPhone: customer?.phone ?? null,
     });

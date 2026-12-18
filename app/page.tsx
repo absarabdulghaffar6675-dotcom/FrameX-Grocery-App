@@ -40,6 +40,7 @@ import {
   loadStockMovements,
   loadSaleItems,
   requireShop,
+  toReceiptItems,
 } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { CartLine, Category, Customer, DashboardData, HeldBill, Product, Sale, ShopContext, StockMovement } from '../lib/types';
@@ -330,12 +331,13 @@ export default function Home() {
     const customer = customers.find((c) => c.id === sale.customer_id);
     const reusableLines = items.flatMap((item) => {
       const current = products.find((product) => product.id === item.product_id);
-      if (!current || current.stock_quantity <= 0) return [];
+      const remainingQty = Math.max(0, item.quantity - (item.returned_qty ?? 0));
+      if (!current || current.stock_quantity <= 0 || remainingQty <= 0) return [];
       return [{
         id: current.id, name: current.name, price: item.unit_price ?? current.sale_price, purchase: current.purchase_price,
         wholesale_price: current.wholesale_price ?? 0, retail_price: current.sale_price,
         rate_mode: (current.wholesale_price > 0 && Math.abs((item.unit_price ?? current.sale_price) - current.wholesale_price) < 0.005 ? 'wholesale' : Math.abs((item.unit_price ?? current.sale_price) - current.sale_price) < 0.005 ? 'retail' : 'custom') as 'retail' | 'wholesale' | 'custom',
-        qty: Math.min(item.quantity, current.stock_quantity), stock: current.stock_quantity, unit: current.unit,
+        qty: Math.min(remainingQty, current.stock_quantity), stock: current.stock_quantity, unit: current.unit,
         tone: productTone(current.name), image_url: current.image_url,
       }];
     });
@@ -343,13 +345,7 @@ export default function Home() {
     setActiveReceipt({
       shop,
       sale,
-      items: items.map((i) => ({
-        name: i.product_name,
-        qty: i.quantity,
-        unit: products.find((product) => product.id === i.product_id)?.unit,
-        unitPrice: i.unit_price,
-        lineTotal: i.line_total,
-      })),
+      items: toReceiptItems(items, products),
       customerName: customer?.name ?? null,
       customerPhone: customer?.phone ?? null,
     });

@@ -1,5 +1,6 @@
 import { supabase } from './supabase/client';
 import { categoryName, daysAgo, daysFromNow, productTone, startOfDay } from './format';
+import type { ReceiptPayload } from './printer';
 import { loadOfflineSalesAsSales, loadOfflineSnapshot, parseReceiptSeq } from './offline-queue';
 import { summarizeSalesWithReturns, type ReturnItemSummary } from './sales-summary';
 import type {
@@ -109,44 +110,90 @@ export async function requireShop(): Promise<ShopContext> {
   }
 }
 
+export function enrichProductsWithCategories(products: Product[], categories: Category[]): Product[] {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  return products.map((product) => {
+    const cat = product.category_id ? byId.get(product.category_id) : undefined;
+    if (!cat) {
+      return {
+        ...product,
+        parent_category_name: product.parent_category_name ?? product.category_name ?? null,
+        subcategory_name: product.subcategory_name ?? null,
+      };
+    }
+    const parent = cat.parent_id ? byId.get(cat.parent_id) : undefined;
+    return {
+      ...product,
+      parent_category_name: parent ? parent.name : cat.name,
+      subcategory_name: parent ? cat.name : null,
+      category_name: parent ? `${parent.name} › ${cat.name}` : cat.name,
+    };
+  });
+}
+
 export async function loadCategories(userId?: string): Promise<Category[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase.from('categories').select('id,name').order('name');
+  const { data, error } = await supabase.from('categories').select('id,name,parent_id').order('name');
   if (error) {
+    if (error.message.toLowerCase().includes('parent_id')) {
+      const legacy = await supabase.from('categories').select('id,name').order('name');
+      if (!legacy.error) return (legacy.data ?? []).map((c) => ({ ...c, parent_id: null }));
+    }
     if (isNetworkFailure(error)) return loadOfflineSnapshot(userId)?.categories ?? [];
     throw new Error(error.message);
   }
-  return data ?? [];
+  return (data ?? []).map((c) => ({
+    id: c.id,
+    name: c.name,
+    parent_id: (c as { parent_id?: string | null }).parent_id ?? null,
+  }));
 }
 
 export async function loadProducts(userId?: string): Promise<Product[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase
-    .from('products')
-    .select('id,name,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date,categories(name)')
-    .order('name');
+  const [cats, prodRes] = await Promise.all([
+    loadCategories(userId).catch(() => [] as Category[]),
+    supabase
+      .from('products')
+      .select('id,name,barcode,brand,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date,categories(name)')
+      .order('name'),
+  ]);
+
+  let rows = prodRes.data as (Product & { categories?: unknown; brand?: string | null })[] | null;
+  let error = prodRes.error;
+  if (error && error.message.toLowerCase().includes('brand')) {
+    const legacy = await supabase
+      .from('products')
+      .select('id,name,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date,categories(name)')
+      .order('name');
+    rows = legacy.data as (Product & { categories?: unknown })[] | null;
+    error = legacy.error;
+  }
+
   if (error) {
-    if (isNetworkFailure(error)) return loadOfflineSnapshot(userId)?.products ?? [];
+    if (isNetworkFailure(error)) {
+      const snap = loadOfflineSnapshot(userId);
+      return enrichProductsWithCategories(snap?.products ?? [], snap?.categories ?? cats);
+    }
     throw new Error(error.message);
   }
-  return (data ?? []).map((row) => {
-    const item = row as Product & { categories?: unknown };
-    return {
-      id: item.id,
-      name: item.name,
-      barcode: item.barcode,
-      sale_price: Number(item.sale_price),
-      wholesale_price: Number(item.wholesale_price ?? 0),
-      purchase_price: Number(item.purchase_price),
-      stock_quantity: Number(item.stock_quantity),
-      minimum_stock: Number(item.minimum_stock),
-      unit: item.unit,
-      category_id: item.category_id,
-      category_name: categoryName(item.categories),
-      image_url: item.image_url ?? null,
-      expiry_date: item.expiry_date ?? null,
-    };
-  });
+  const mapped: Product[] = (rows ?? []).map((row) => ({
+    id: row.id,
+    name: row.name,
+    barcode: row.barcode,
+    brand: row.brand ?? null,
+    sale_price: Number(row.sale_price),
+    wholesale_price: Number(row.wholesale_price ?? 0),
+    purchase_price: Number(row.purchase_price),
+    stock_quantity: Number(row.stock_quantity),
+    minimum_stock: Number(row.minimum_stock),
+    unit: row.unit,
+    category_id: row.category_id,
+    category_name: categoryName(row.categories),
+    image_url: row.image_url ?? null,
+    expiry_date: row.expiry_date ?? null,
+  }));
+  return enrichProductsWithCategories(mapped, cats);
 }
 
 export async function loadBatches(): Promise<ProductBatch[]> {
@@ -518,6 +565,17 @@ export async function uploadProductImage(shopId: string, file: File): Promise<{ 
   if (upload.error) return { error: `Image upload failed: ${upload.error.message}` };
   const { data: pub } = supabase.storage.from('shop-assets').getPublicUrl(path);
   return { url: pub.publicUrl };
+}
+
+export function toReceiptItems(items: SaleItem[], products: Product[]): ReceiptPayload['items'] {
+  return items.map((i) => ({
+    name: i.product_name,
+    qty: i.quantity,
+    returnedQty: i.returned_qty ?? 0,
+    unit: products.find((p) => p.id === i.product_id)?.unit,
+    unitPrice: i.unit_price,
+    lineTotal: i.line_total,
+  }));
 }
 
 export function toCartProduct(product: Product, rateMode: 'retail' | 'wholesale' = 'retail') {
