@@ -1,6 +1,6 @@
 'use client';
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, CheckCircle2, Focus, Flashlight, ImagePlus, PlusCircle } from 'lucide-react';
+import { Camera, CameraOff, CheckCircle2, ChevronLeft, Focus, Flashlight, ImagePlus, Keyboard, PlusCircle, ScanLine, ZoomIn } from 'lucide-react';
 import { playScanBeep } from '../lib/barcode-reader';
 import { decodeBarcodeImageWithRetry, useBarcodeCamera } from '../lib/use-barcode-camera';
 
@@ -15,9 +15,15 @@ const ZOOM_LEVELS = [1, 2, 3] as const;
 export function InlineBarcodeScanner({
   onScan,
   onQuickAddBarcode,
+  onTypeCode,
+  onBack,
+  cartCount = 0,
 }: {
   onScan: (barcode: string) => InlineScanOutcome;
   onQuickAddBarcode?: (code: string) => void;
+  onTypeCode?: () => void;
+  onBack?: () => void;
+  cartCount?: number;
 }) {
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const onScanRef = useRef(onScan);
@@ -75,6 +81,12 @@ export function InlineBarcodeScanner({
     }
   }
 
+  const cycleZoom = () => {
+    const idx = ZOOM_LEVELS.indexOf(zoom as (typeof ZOOM_LEVELS)[number]);
+    const next = ZOOM_LEVELS[(idx + 1) % ZOOM_LEVELS.length];
+    applyCameraZoom(next);
+  };
+
   return (
     <div className="inline-scanner">
       <div
@@ -82,6 +94,14 @@ export function InlineBarcodeScanner({
         onClick={() => { if (cameraActive && enabled) triggerRefocus(); }}
         title={cameraActive ? 'Tap to refocus camera' : undefined}
       >
+        <div className="scanner-mob-topbar" onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="scanner-back-btn" onClick={onBack}>
+            <ChevronLeft size={20} />
+            <span>Scan</span>
+          </button>
+          <span className="scanner-cart-chip">{cartCount} in bill</span>
+        </div>
+
         <video
           ref={videoRef}
           playsInline
@@ -93,7 +113,7 @@ export function InlineBarcodeScanner({
         />
         {(!cameraActive || !enabled) && (
           <div className="inline-scanner-placeholder">
-            <Camera size={22} />
+            <Camera size={24} />
             <span>{!enabled ? 'Camera paused' : cameraError || 'Starting camera scanner…'}</span>
           </div>
         )}
@@ -113,6 +133,63 @@ export function InlineBarcodeScanner({
           </div>
         )}
         <span className="corner tl" /><span className="corner tr" /><span className="corner bl" /><span className="corner br" />
+
+        {lastResult && (
+          <div className={`scanner-mob-toast ${lastResult.ok ? 'ok' : 'err'}`} onClick={(e) => e.stopPropagation()}>
+            <span>{lastResult.label}</span>
+            {!lastResult.ok && lastResult.unknownCode && onQuickAddBarcode && (
+              <button type="button" onClick={() => onQuickAddBarcode(lastResult.unknownCode!)}>
+                + Add
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="scanner-mob-dock" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className={`scanner-dock-btn ${enabled ? 'is-on' : ''}`}
+            onClick={() => setEnabled((v) => !v)}
+          >
+            <span>{enabled ? <ScanLine size={19} /> : <CameraOff size={19} />}</span>
+            <small>{enabled ? 'Scanner' : 'Start'}</small>
+          </button>
+
+          <button
+            type="button"
+            className="scanner-dock-btn"
+            onClick={() => onTypeCode?.()}
+          >
+            <span><Keyboard size={19} /></span>
+            <small>Type code</small>
+          </button>
+
+          {torchSupported && cameraActive && enabled ? (
+            <button
+              type="button"
+              className={`scanner-dock-btn ${torchOn ? 'is-on' : ''}`}
+              onClick={toggleTorch}
+            >
+              <span><Flashlight size={19} /></span>
+              <small>{torchOn ? 'Torch on' : 'Torch'}</small>
+            </button>
+          ) : (
+            <label className="scanner-dock-btn">
+              <span><ImagePlus size={19} /></span>
+              <small>Photo</small>
+              <input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={scanPhotoFile} />
+            </label>
+          )}
+
+          <button
+            type="button"
+            className={`scanner-dock-btn ${zoom > 1 ? 'is-on' : ''}`}
+            onClick={cycleZoom}
+          >
+            <span><ZoomIn size={17} /><b>{zoom}x</b></span>
+            <small>Zoom</small>
+          </button>
+        </div>
       </div>
 
       <div className="inline-scanner-info">

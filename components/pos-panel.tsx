@@ -23,6 +23,7 @@ export function PosPanel({
   onHeldChanged,
   onCustomerAdded,
   onProductAdded,
+  onBack,
   ready = true,
   online = true,
 }: {
@@ -36,6 +37,7 @@ export function PosPanel({
   onHeldChanged: () => Promise<void> | void;
   onCustomerAdded: () => Promise<void> | void;
   onProductAdded: () => Promise<void> | void;
+  onBack?: () => void;
   ready?: boolean;
   online?: boolean;
 }) {
@@ -57,6 +59,7 @@ export function PosPanel({
   const [message, setMessage] = useState('');
   const gunBuffer = useRef('');
   const gunLastKeyAt = useRef(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const currency = shop?.currency ?? 'PKR';
 
@@ -569,46 +572,55 @@ export function PosPanel({
         <InlineBarcodeScanner
           onScan={handleCameraScan}
           onQuickAddBarcode={(code) => setQuickAdd({ barcode: code, name: '', price: '', stock: '10' })}
+          onBack={onBack}
+          cartCount={cart.length}
+          onTypeCode={() => {
+            searchInputRef.current?.focus();
+            searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }}
         />
 
-        <form className="search" onSubmit={lookup}>
-          <Search size={19} />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search products or enter barcode..."
-          />
-          <kbd>Enter</kbd>
-        </form>
-        {message && <p className="pos-message">{message}</p>}
+        <div className="pos-sheet-body">
+          <form className="search" onSubmit={lookup}>
+            <Search size={19} />
+            <input
+              ref={searchInputRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search products or enter barcode..."
+            />
+            <kbd>Enter</kbd>
+          </form>
+          {message && <p className="pos-message">{message}</p>}
 
-        <div className="pos-category-bar">
-          <b>Categories</b>
-          <div className="pos-category-carousel" aria-label="Product categories">
-            {categories.map((category) => <button key={category} type="button" className={activeCategory === category ? 'active' : ''} onClick={() => { setActiveCategory(category); setQuery(''); }}>{category}</button>)}
+          <div className="pos-category-bar">
+            <b>Categories</b>
+            <div className="pos-category-carousel" aria-label="Product categories">
+              {categories.map((category) => <button key={category} type="button" className={activeCategory === category ? 'active' : ''} onClick={() => { setActiveCategory(category); setQuery(''); }}>{category}</button>)}
+            </div>
           </div>
-        </div>
 
-        <div className="product-list" style={{ marginTop: 16 }}>
-          <div className="list-head">
-            <b>{query ? `Search results (${visible.length})` : activeCategory ? `${activeCategory} (${visible.length})` : 'Select a category'}</b>
-            <button type="button" style={{ color: 'var(--green)', fontSize: 12, fontWeight: 700 }} onClick={() => { location.href = '/products'; }}>
-              Manage products
-            </button>
-          </div>
-          <div className="pos-items-scroll">
-          {visible.length ? visible.map((product) => (
-            <button onClick={() => add(product)} className="list-product pos-product-card" key={product.id} type="button">
-              {product.image_url
-                ? <img src={product.image_url} alt={product.name} className="product-img mini" />
-                : <span className={`product-art mini ${productTone(product.name)}`}>{product.name.slice(0, 1)}</span>}
-              <div>
-                <b>{product.name}</b>
-                <small>{money(product.sale_price, currency)} · {product.stock_quantity} {product.unit} in stock{product.barcode ? ` · ${product.barcode}` : ''}</small>
-              </div>
-              <Plus size={19} />
-            </button>
-          )) : <p className="empty-copy">{query ? 'No in-stock products match your search.' : activeCategory ? 'No in-stock items in this category.' : 'Choose a category above, search by name, or scan a barcode.'}</p>}
+          <div className="product-list" style={{ marginTop: 16 }}>
+            <div className="list-head">
+              <b>{query ? `Search results (${visible.length})` : activeCategory ? `${activeCategory} (${visible.length})` : 'Select a category'}</b>
+              <button type="button" style={{ color: 'var(--green)', fontSize: 12, fontWeight: 700 }} onClick={() => { location.href = '/products'; }}>
+                Manage products
+              </button>
+            </div>
+            <div className="pos-items-scroll">
+            {visible.length ? visible.map((product) => (
+              <button onClick={() => add(product)} className="list-product pos-product-card" key={product.id} type="button">
+                {product.image_url
+                  ? <img src={product.image_url} alt={product.name} className="product-img mini" />
+                  : <span className={`product-art mini ${productTone(product.name)}`}>{product.name.slice(0, 1)}</span>}
+                <div>
+                  <b>{product.name}</b>
+                  <small>{money(product.sale_price, currency)} · {product.stock_quantity} {product.unit} in stock{product.barcode ? ` · ${product.barcode}` : ''}</small>
+                </div>
+                <Plus size={19} />
+              </button>
+            )) : <p className="empty-copy">{query ? 'No in-stock products match your search.' : activeCategory ? 'No in-stock items in this category.' : 'Choose a category above, search by name, or scan a barcode.'}</p>}
+            </div>
           </div>
         </div>
       </section>

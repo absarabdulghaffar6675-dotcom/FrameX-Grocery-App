@@ -337,7 +337,7 @@ export default function Home() {
         </button>
       </aside>
 
-      <section className="content">
+      <section className={tab === 'POS Billing' ? 'content is-pos-tab' : 'content'}>
         {tab !== 'POS Billing' && <header>
           <div>
             <p className="eyebrow">{dateLabel}</p>
@@ -411,6 +411,7 @@ export default function Home() {
             onHeldChanged={refresh}
             onCustomerAdded={refresh}
             onProductAdded={refresh}
+            onBack={() => setTab('Dashboard')}
             ready={Boolean(shop)}
             online={online}
           />
