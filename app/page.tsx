@@ -26,6 +26,7 @@ import {
   applyQueuedStockDeductions,
   clearOfflineSnapshot,
   loadQueuedSales,
+  rememberSaleCustomer,
   removeQueuedSale,
   saveOfflineSnapshot,
 } from '../lib/offline-queue';
@@ -82,7 +83,6 @@ export default function Home() {
   const [heldBills, setHeldBills] = useState<HeldBill[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [dashboard, setDashboard] = useState<DashboardData>(emptyDash);
-  const [receiptToast, setReceiptToast] = useState('');
   const [activeReceipt, setActiveReceipt] = useState<ReceiptPayload | null>(null);
   const [receiptCart, setReceiptCart] = useState<CartLine[]>([]);
   const [editingSale, setEditingSale] = useState<Sale | null>(null);
@@ -142,7 +142,7 @@ export default function Home() {
     setSyncing(true);
     let synced = 0;
     for (const item of queue) {
-      const { error } = await supabase.rpc('complete_sale', {
+      const syncParams = {
         p_items: item.items.map((line) => ({
           product_id: line.product_id,
           quantity: line.quantity,
@@ -153,8 +153,22 @@ export default function Home() {
         p_tax: item.tax,
         p_customer_id: item.customerId,
         p_credit_amount: item.creditAmount,
+      };
+      let { data, error } = await supabase.rpc('complete_sale', {
+        ...syncParams,
+        p_customer_name: item.customerName || null,
+        p_customer_phone: item.customerPhone || null,
       });
+      if (error && error.message.toLowerCase().includes('p_customer_name')) {
+        const legacy = await supabase.rpc('complete_sale', syncParams);
+        data = legacy.data;
+        error = legacy.error;
+      }
       if (!error) {
+        const syncedSale = data as Sale | null;
+        if (syncedSale?.id) {
+          rememberSaleCustomer(shop.shopId, syncedSale.id, item.customerName, item.customerPhone);
+        }
         removeQueuedSale(shop.shopId, item.localId);
         synced += 1;
       } else {
@@ -165,7 +179,6 @@ export default function Home() {
     setSyncing(false);
     setQueuedCount(loadQueuedSales(shop.shopId).length);
     if (synced > 0) {
-      setReceiptToast(`Synced ${synced} offline bill${synced === 1 ? '' : 's'} to Supabase.`);
       await refresh();
     }
   }, [refresh, shop?.shopId]);
@@ -230,20 +243,14 @@ export default function Home() {
     await refresh();
   }
 
-  async function onSold(sale: Sale, payload: ReceiptPayload) {
+  async function onSold(_sale: Sale, payload: ReceiptPayload) {
     setActiveReceipt(payload);
-    setReceiptToast(
-      sale.offline
-        ? `Offline bill #${sale.receipt_number} queued locally.`
-        : `Receipt #${sale.receipt_number} saved.`,
-    );
     await refresh();
   }
 
-  async function onEdited(sale: Sale, payload: ReceiptPayload) {
+  async function onEdited(_sale: Sale, payload: ReceiptPayload) {
     setEditingSale(null);
     setActiveReceipt(payload);
-    setReceiptToast(`Receipt #${sale.receipt_number} updated and inventory synced.`);
     await refresh();
   }
 
@@ -290,7 +297,6 @@ export default function Home() {
     setCart(editLines);
     setEditingSale(sale);
     setTab('POS Billing');
-    setReceiptToast(`Editing #${sale.receipt_number}. Removed items return to inventory automatically.`);
   }
 
   async function openRecentBill(sale: Sale) {
@@ -346,8 +352,8 @@ export default function Home() {
       shop,
       sale,
       items: toReceiptItems(items, products),
-      customerName: customer?.name ?? null,
-      customerPhone: customer?.phone ?? null,
+      customerName: sale.customerName ?? customer?.name ?? null,
+      customerPhone: sale.customerPhone ?? customer?.phone ?? null,
     });
   }
 
@@ -536,17 +542,8 @@ export default function Home() {
             setActiveReceipt(null);
             setReceiptCart([]);
             setTab('POS Billing');
-            setReceiptToast('Order copied into a new bill.');
           } : undefined}
         />
-      )}
-
-      {receiptToast && (
-        <div className="toast">
-          <b>Saved</b>
-          <span>{receiptToast}</span>
-          <button type="button" onClick={() => setReceiptToast('')}>Dismiss</button>
-        </div>
       )}
     </main>
   );

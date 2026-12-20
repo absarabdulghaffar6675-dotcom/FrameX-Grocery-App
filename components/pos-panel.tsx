@@ -5,7 +5,7 @@ import { InlineBarcodeScanner, type InlineScanOutcome } from './inline-barcode-s
 import { generateEan13Barcode } from '../lib/barcode';
 import { money, productTone } from '../lib/format';
 import { computeCartTotals, computeCashChange, type DiscountType } from '../lib/pos-math';
-import { enqueueOfflineSale, getNextOfflineReceiptNumber } from '../lib/offline-queue';
+import { enqueueOfflineSale, getNextOfflineReceiptNumber, rememberSaleCustomer } from '../lib/offline-queue';
 import { PRODUCT_UNITS, toCartProduct, uploadProductImage } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { ReceiptPayload } from '../lib/printer';
@@ -228,6 +228,13 @@ export function PosPanel({
     setDiscountType('flat');
     setDiscountInput(editingSale.discount > 0 ? String(editingSale.discount) : '');
     setCustomerId(editingSale.customer_id ?? '');
+    if (!editingSale.customer_id && (editingSale.customerName || editingSale.customerPhone)) {
+      setCustomerDraft({ name: editingSale.customerName ?? '', phone: editingSale.customerPhone ?? '' });
+      setShowCustomerBox(true);
+    } else {
+      setCustomerDraft({ name: '', phone: '' });
+      setShowCustomerBox(false);
+    }
     setPartialCredit(editingSale.payment_method !== 'Credit' && editingSale.credit_amount > 0 ? String(editingSale.credit_amount) : '');
     setCashGivenInput('');
     setMessage('');
@@ -874,7 +881,7 @@ export function PosPanel({
       }
       setBusy(true);
       setMessage('');
-      const { data, error } = await supabase.rpc('edit_sale', {
+      const editParams = {
         p_sale_id: editingSale.id,
         p_items: cart.map((line) => ({
           product_id: line.id,
@@ -886,17 +893,28 @@ export function PosPanel({
         p_tax: totals.tax,
         p_customer_id: resolvedCustomerId || null,
         p_credit_amount: creditAmount,
+      };
+      let { data, error } = await supabase.rpc('edit_sale', {
+        ...editParams,
+        p_customer_name: resolvedCustomerName || null,
+        p_customer_phone: resolvedCustomerPhone || null,
       });
+      if (error && error.message.toLowerCase().includes('p_customer_name')) {
+        const legacy = await supabase.rpc('edit_sale', editParams);
+        data = legacy.data;
+        error = legacy.error;
+      }
       setBusy(false);
       if (error) {
         if (error.message.toLowerCase().includes('edit_sale')) {
-          setMessage('Run supabase/migrations/013_wholesale_and_custom_rate.sql in Supabase SQL Editor first to update receipts in place.');
+          setMessage('Run supabase/migrations/015_sale_customer_info.sql in Supabase SQL Editor first to update receipts in place.');
         } else {
           setMessage(error.message);
         }
         return;
       }
       const updatedSale = data as Sale;
+      rememberSaleCustomer(shop.shopId, updatedSale.id, resolvedCustomerName, resolvedCustomerPhone);
       setCart([]);
       setAmountInputs({});
       setRateInputs({});
@@ -933,7 +951,7 @@ export function PosPanel({
 
     setBusy(true);
     setMessage('');
-    const { data, error } = await supabase.rpc('complete_sale', {
+    const saleParams = {
       p_items: cart.map((line) => ({
         product_id: line.id,
         quantity: storedQuantity(line),
@@ -944,7 +962,17 @@ export function PosPanel({
       p_tax: totals.tax,
       p_customer_id: resolvedCustomerId || null,
       p_credit_amount: creditAmount,
+    };
+    let { data, error } = await supabase.rpc('complete_sale', {
+      ...saleParams,
+      p_customer_name: resolvedCustomerName || null,
+      p_customer_phone: resolvedCustomerPhone || null,
     });
+    if (error && error.message.toLowerCase().includes('p_customer_name')) {
+      const legacy = await supabase.rpc('complete_sale', saleParams);
+      data = legacy.data;
+      error = legacy.error;
+    }
     setBusy(false);
 
     if (error) {
@@ -958,6 +986,7 @@ export function PosPanel({
     }
 
     const sale = data as Sale;
+    rememberSaleCustomer(shop.shopId, sale.id, resolvedCustomerName, resolvedCustomerPhone);
     setCart([]);
     setAmountInputs({});
     setRateInputs({});

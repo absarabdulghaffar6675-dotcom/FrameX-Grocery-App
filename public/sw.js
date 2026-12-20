@@ -1,4 +1,4 @@
-const CACHE_NAME = 'framex-pos-v3';
+const CACHE_NAME = 'framex-pos-v4';
 const APP_SHELL = ['/', '/login', '/products', '/subscription', '/framex-logo.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

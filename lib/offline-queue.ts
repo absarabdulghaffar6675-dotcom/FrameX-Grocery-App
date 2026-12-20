@@ -11,6 +11,44 @@ function queueKey(shopId: string) {
   return `framex_offline_sales_queue_v2_${shopId}`;
 }
 
+function saleCustomersKey(shopId: string) {
+  return `framex_sale_customers_v1_${shopId}`;
+}
+
+export function rememberSaleCustomer(
+  shopId: string,
+  saleId: string,
+  name?: string | null,
+  phone?: string | null,
+) {
+  if (typeof window === 'undefined' || !shopId || !saleId) return;
+  if (!name?.trim() && !phone?.trim()) return;
+  try {
+    const raw = localStorage.getItem(saleCustomersKey(shopId));
+    const parsed = raw ? (JSON.parse(raw) as Record<string, { name?: string | null; phone?: string | null }>) : {};
+    parsed[saleId] = { name: name?.trim() || null, phone: phone?.trim() || null };
+    const entries = Object.entries(parsed);
+    const trimmed = entries.length > 200 ? Object.fromEntries(entries.slice(-200)) : parsed;
+    localStorage.setItem(saleCustomersKey(shopId), JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadRememberedSaleCustomers(
+  shopId?: string,
+): Record<string, { name?: string | null; phone?: string | null }> {
+  if (typeof window === 'undefined' || !shopId) return {};
+  try {
+    const raw = localStorage.getItem(saleCustomersKey(shopId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export type OfflineSnapshot = {
   savedAt: string;
   userId: string;

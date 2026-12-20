@@ -1,7 +1,7 @@
 import { supabase } from './supabase/client';
 import { categoryName, daysAgo, daysFromNow, productTone, startOfDay } from './format';
 import type { ReceiptPayload } from './printer';
-import { loadOfflineSalesAsSales, loadOfflineSnapshot, parseReceiptSeq } from './offline-queue';
+import { loadOfflineSalesAsSales, loadOfflineSnapshot, loadRememberedSaleCustomers, parseReceiptSeq } from './offline-queue';
 import { summarizeSalesWithReturns, type ReturnItemSummary } from './sales-summary';
 import type {
   Category,
@@ -323,27 +323,46 @@ export async function loadSales(fromIso?: string, toIso?: string, shopId?: strin
   });
 
   if (!supabase) return offlineSales;
-  let query = supabase
-    .from('sales')
-    .select('id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at')
-    .order('created_at', { ascending: false });
-  if (fromIso) query = query.gte('created_at', fromIso);
-  if (toIso) query = query.lte('created_at', toIso);
-  const { data, error } = await query.limit(500);
+  const runSalesQuery = async (withCustomerCols: boolean) => {
+    const cols = withCustomerCols
+      ? 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,customer_name,customer_phone,credit_amount,paid_amount,returned_amount,status,created_at'
+      : 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at';
+    let q = supabase!
+      .from('sales')
+      .select(cols)
+      .order('created_at', { ascending: false });
+    if (fromIso) q = q.gte('created_at', fromIso);
+    if (toIso) q = q.lte('created_at', toIso);
+    return q.limit(500);
+  };
+  let { data, error } = await runSalesQuery(true);
+  if (error && error.message.toLowerCase().includes('customer_name')) {
+    const legacy = await runSalesQuery(false);
+    data = legacy.data;
+    error = legacy.error;
+  }
   if (error) return offlineSales;
-  const onlineSales = (data ?? []).map((s) => ({
-    ...s,
-    subtotal: Number(s.subtotal),
-    discount: Number(s.discount),
-    tax: Number(s.tax),
-    total: Number(s.total),
-    profit: Number(s.profit),
-    item_count: Number(s.item_count),
-    credit_amount: Number(s.credit_amount ?? 0),
-    paid_amount: Number(s.paid_amount ?? s.total),
-    returned_amount: Number(s.returned_amount ?? 0),
-    status: (s.status || 'completed') as Sale['status'],
-  })) as Sale[];
+  const remembered = loadRememberedSaleCustomers(shopId);
+  const onlineSales = ((data ?? []) as unknown as Record<string, unknown>[]).map((s) => {
+    const id = String(s.id);
+    const memo = remembered[id];
+    return {
+      ...s,
+      id,
+      subtotal: Number(s.subtotal),
+      discount: Number(s.discount),
+      tax: Number(s.tax),
+      total: Number(s.total),
+      profit: Number(s.profit),
+      item_count: Number(s.item_count),
+      credit_amount: Number(s.credit_amount ?? 0),
+      paid_amount: Number(s.paid_amount ?? s.total),
+      returned_amount: Number(s.returned_amount ?? 0),
+      status: ((s.status as string) || 'completed') as Sale['status'],
+      customerName: (s.customer_name as string | null | undefined) ?? memo?.name ?? null,
+      customerPhone: (s.customer_phone as string | null | undefined) ?? memo?.phone ?? null,
+    } as Sale;
+  });
   return [...offlineSales, ...onlineSales].sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
@@ -416,30 +435,49 @@ export async function loadDashboard(products: Product[], shopId?: string): Promi
   const today = startOfDay();
   const yesterday = daysAgo(1);
   const weekStart = daysAgo(6);
-  const { data, error } = await supabase
+  const runDashQuery = (withCustomerCols: boolean) => supabase!
     .from('sales')
-    .select('id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at')
+    .select(
+      withCustomerCols
+        ? 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,customer_name,customer_phone,credit_amount,paid_amount,returned_amount,status,created_at'
+        : 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at',
+    )
     .gte('created_at', weekStart.toISOString())
     .order('created_at', { ascending: false });
+
+  let { data, error } = await runDashQuery(true);
+  if (error && error.message.toLowerCase().includes('customer_name')) {
+    const legacy = await runDashQuery(false);
+    data = legacy.data;
+    error = legacy.error;
+  }
 
   if (error) {
     if (isNetworkFailure(error)) return dashboardFromSales(products, offlineSales, [], new Map(), []);
     throw new Error(error.message);
   }
 
-  const onlineSales = (data ?? []).map((s) => ({
-    ...s,
-    subtotal: Number(s.subtotal),
-    discount: Number(s.discount),
-    tax: Number(s.tax),
-    total: Number(s.total),
-    profit: Number(s.profit),
-    item_count: Number(s.item_count),
-    credit_amount: Number(s.credit_amount ?? 0),
-    paid_amount: Number(s.paid_amount ?? s.total),
-    returned_amount: Number(s.returned_amount ?? 0),
-    status: (s.status || 'completed') as Sale['status'],
-  })) as Sale[];
+  const remembered = loadRememberedSaleCustomers(shopId);
+  const onlineSales = ((data ?? []) as unknown as Record<string, unknown>[]).map((s) => {
+    const id = String(s.id);
+    const memo = remembered[id];
+    return {
+      ...s,
+      id,
+      subtotal: Number(s.subtotal),
+      discount: Number(s.discount),
+      tax: Number(s.tax),
+      total: Number(s.total),
+      profit: Number(s.profit),
+      item_count: Number(s.item_count),
+      credit_amount: Number(s.credit_amount ?? 0),
+      paid_amount: Number(s.paid_amount ?? s.total),
+      returned_amount: Number(s.returned_amount ?? 0),
+      status: ((s.status as string) || 'completed') as Sale['status'],
+      customerName: (s.customer_name as string | null | undefined) ?? memo?.name ?? null,
+      customerPhone: (s.customer_phone as string | null | undefined) ?? memo?.phone ?? null,
+    } as Sale;
+  });
 
   const onlineIds = onlineSales.map((sale) => sale.id);
   const returnItems = await loadReturnItemsForSales(onlineIds);

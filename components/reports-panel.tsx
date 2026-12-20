@@ -139,8 +139,8 @@ export function ReportsPanel({
       shop,
       sale,
       items: toReceiptItems(items, products),
-      customerName: customer?.name ?? null,
-      customerPhone: customer?.phone ?? null,
+      customerName: sale.customerName ?? customer?.name ?? null,
+      customerPhone: sale.customerPhone ?? customer?.phone ?? null,
     });
   }
 
