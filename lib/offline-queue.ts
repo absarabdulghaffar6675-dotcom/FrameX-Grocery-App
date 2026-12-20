@@ -80,6 +80,18 @@ export function clearOfflineSnapshot(userId?: string) {
   }
 }
 
+export function clearShopLocalStorage(shopId?: string, clearQueue = false) {
+  if (typeof window === 'undefined' || !shopId) return;
+  try {
+    localStorage.removeItem(saleCustomersKey(shopId));
+    if (clearQueue) {
+      localStorage.removeItem(queueKey(shopId));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function parseReceiptSeq(receiptNumber?: string | null): number {
   if (!receiptNumber) return 0;
   const digits = receiptNumber.replace(/\D/g, '');

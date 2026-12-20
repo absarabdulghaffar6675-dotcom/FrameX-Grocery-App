@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { InventoryPanel, ProductsPanel } from '../../components/products-panel';
-import { loadCategories, loadProducts, loadStockMovements, requireShop } from '../../lib/shop';
+import { loadCategories, loadCustomers, loadLatestReceiptSeq, loadProducts, loadStockMovements, requireShop } from '../../lib/shop';
+import { applyQueuedStockDeductions, loadQueuedSales, saveOfflineSnapshot } from '../../lib/offline-queue';
 import { supabase } from '../../lib/supabase/client';
 import type { Category, Product, StockMovement } from '../../lib/types';
 import styles from './products.module.css';
@@ -19,14 +20,27 @@ export default function ProductsPage() {
     try {
       const shop = await requireShop();
       setShopId(shop.shopId);
-      const [nextProducts, nextCategories, nextMovements] = await Promise.all([
+      const [nextProducts, nextCategories, nextMovements, nextCustomers, latestSeq] = await Promise.all([
         loadProducts(shop.userId),
         loadCategories(shop.userId),
         loadStockMovements(),
+        navigator.onLine ? loadCustomers(shop.userId) : Promise.resolve([]),
+        navigator.onLine ? loadLatestReceiptSeq() : Promise.resolve(0),
       ]);
-      setProducts(nextProducts);
+      const queue = loadQueuedSales(shop.shopId);
+      setProducts(applyQueuedStockDeductions(nextProducts, queue));
       setCategories(nextCategories);
       setMovements(nextMovements);
+      if (navigator.onLine) {
+        saveOfflineSnapshot({
+          userId: shop.userId,
+          shop,
+          products: nextProducts,
+          categories: nextCategories,
+          customers: nextCustomers,
+          lastReceiptSeq: latestSeq,
+        });
+      }
     } catch (error) {
       if (error instanceof Error && ['Signed out', 'Admin account', 'Subscription inactive', 'Setup incomplete'].includes(error.message)) return;
       setMessage(error instanceof Error ? error.message : 'Could not load products');
@@ -43,6 +57,14 @@ export default function ProductsPage() {
 
   async function restock(id: string, qty: number) {
     if (!supabase) return;
+    if (!navigator.onLine) {
+      setMessage('Reconnect to the internet to adjust stock.');
+      return;
+    }
+    if (!Number.isFinite(qty) || qty === 0) {
+      setMessage('Enter a non-zero quantity.');
+      return;
+    }
     const { error } = await supabase.rpc('adjust_stock', {
       p_product_id: id,
       p_quantity: qty,

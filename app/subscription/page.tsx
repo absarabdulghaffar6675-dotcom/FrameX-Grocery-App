@@ -2,6 +2,7 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { platform } from '../../lib/platform';
+import { validateImageFile } from '../../lib/shop';
 import { supabase } from '../../lib/supabase/client';
 import styles from './subscription.module.css';
 
@@ -85,6 +86,12 @@ export default function SubscriptionPage() {
     setBusy(true);
     let proofPath: string | undefined;
     if (proof) {
+      const validationError = validateImageFile(proof);
+      if (validationError) {
+        setBusy(false);
+        setMessage(validationError);
+        return;
+      }
       const safeName = proof.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       proofPath = `${shopId}/${crypto.randomUUID()}-${safeName}`;
       const upload = await supabase.storage.from('payment-proofs').upload(proofPath, proof, { upsert: false });

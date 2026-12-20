@@ -2,6 +2,7 @@
 import { ChangeEvent, FormEvent, useState } from 'react';
 import { Bluetooth, Upload } from 'lucide-react';
 import { connectBluetoothPrinter, getConnectedPrinterName, isWebBluetoothSupported, printBluetoothTestPage } from '../lib/printer';
+import { validateImageFile } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { ShopContext } from '../lib/types';
 
@@ -40,6 +41,12 @@ export function SettingsPanel({
 
     let logoUrl = form.logoUrl || null;
     if (logoFile) {
+      const validationError = validateImageFile(logoFile);
+      if (validationError) {
+        setBusy(false);
+        setMessage(validationError);
+        return;
+      }
       const safe = logoFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const path = `${shop.shopId}/logo-${crypto.randomUUID()}-${safe}`;
       const upload = await supabase.storage.from('shop-assets').upload(path, logoFile, { upsert: true });

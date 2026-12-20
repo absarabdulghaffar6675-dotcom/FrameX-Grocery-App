@@ -141,6 +141,8 @@ export function ReportsPanel({
       items: toReceiptItems(items, products),
       customerName: sale.customerName ?? customer?.name ?? null,
       customerPhone: sale.customerPhone ?? customer?.phone ?? null,
+      cashGiven: sale.cashGiven,
+      changeDue: sale.changeDue,
     });
   }
 

@@ -4,7 +4,7 @@ import { Camera, Sparkles } from 'lucide-react';
 import { BarcodeScannerModal } from './barcode-scanner-modal';
 import { BarcodeLabelModal } from './barcode-label-modal';
 import { generateEan13Barcode } from '../lib/barcode';
-import { PRODUCT_UNITS, uploadProductImage } from '../lib/shop';
+import { PRODUCT_UNITS, friendlyDbError, uploadProductImage } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { Category, Product, StockMovement } from '../lib/types';
 import styles from '../app/products/products.module.css';
@@ -179,7 +179,7 @@ export function ProductsPanel({
         .select('id')
         .single();
       setBusy(false);
-      if (error) { setMessage(error.message); return; }
+      if (error) { setMessage(friendlyDbError(error.message)); return; }
       setForm((prev) => ({ ...prev, category_id: data.id, subcategory_id: '' }));
       setAddingField(null);
       setInlineDraft('');
@@ -201,7 +201,7 @@ export function ProductsPanel({
         .select('id')
         .single();
       setBusy(false);
-      if (error) { setMessage(error.message); return; }
+      if (error) { setMessage(friendlyDbError(error.message)); return; }
       setForm((prev) => ({ ...prev, subcategory_id: data.id }));
       setAddingField(null);
       setInlineDraft('');
@@ -257,7 +257,7 @@ export function ProductsPanel({
     const { error } = await queryBuilder;
     setBusy(false);
     if (error) {
-      setMessage(error.message);
+      setMessage(friendlyDbError(error.message));
       return;
     }
     resetForm();
@@ -277,7 +277,7 @@ export function ProductsPanel({
       parent_id: parentCategoryId || null,
     });
     if (error) {
-      setMessage(error.message);
+      setMessage(friendlyDbError(error.message));
       return;
     }
     setCategory('');

@@ -32,8 +32,25 @@ export default function AuthCallbackPage() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) { setMessage('Session was not returned. Try again, or use email sign-in.'); return; }
 
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('is_platform_admin')
+        .eq('id', user.id)
+        .single();
+      if (profile?.is_platform_admin) {
+        sessionStorage.removeItem('framex_google_signup');
+        location.replace('/admin');
+        return;
+      }
+
+      const { data: shop } = await supabase
+        .from('shops')
+        .select('is_setup_complete')
+        .eq('owner_id', user.id)
+        .single();
+
       const savedRegistration = sessionStorage.getItem('framex_google_signup');
-      if (savedRegistration) {
+      if (savedRegistration && shop?.is_setup_complete === false) {
         try {
           const details = JSON.parse(savedRegistration) as { full_name: string; phone: string; shop_name: string; address: string };
           const { error: profileError } = await supabase
@@ -58,22 +75,7 @@ export default function AuthCallbackPage() {
         location.replace(nextTarget);
         return;
       }
-
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('is_platform_admin')
-        .eq('id', user.id)
-        .single();
-      if (profile?.is_platform_admin) {
-        location.replace('/admin');
-        return;
-      }
-
-      const { data: shop } = await supabase
-        .from('shops')
-        .select('is_setup_complete')
-        .eq('owner_id', user.id)
-        .single();
+      sessionStorage.removeItem('framex_google_signup');
 
       if (!shop || shop.is_setup_complete === false) {
         await supabase.rpc('cleanup_incomplete_google_user');

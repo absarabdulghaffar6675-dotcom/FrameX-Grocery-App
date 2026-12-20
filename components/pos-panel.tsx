@@ -6,7 +6,7 @@ import { generateEan13Barcode } from '../lib/barcode';
 import { money, productTone } from '../lib/format';
 import { computeCartTotals, computeCashChange, type DiscountType } from '../lib/pos-math';
 import { enqueueOfflineSale, getNextOfflineReceiptNumber, rememberSaleCustomer } from '../lib/offline-queue';
-import { PRODUCT_UNITS, toCartProduct, uploadProductImage } from '../lib/shop';
+import { PRODUCT_UNITS, friendlyDbError, toCartProduct, uploadProductImage } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { ReceiptPayload } from '../lib/printer';
 import type { CartLine, Category, Customer, HeldBill, Product, Sale, ShopContext } from '../lib/types';
@@ -626,7 +626,7 @@ export function PosPanel({
       .single();
     setBusy(false);
     if (error) {
-      setQuickAddError(error.message);
+      setQuickAddError(friendlyDbError(error.message));
       return;
     }
     const created: Product = {
@@ -898,8 +898,10 @@ export function PosPanel({
         ...editParams,
         p_customer_name: resolvedCustomerName || null,
         p_customer_phone: resolvedCustomerPhone || null,
+        p_cash_given: checkoutCash.cashGiven > 0 ? checkoutCash.cashGiven : null,
+        p_change_due: checkoutCash.cashGiven > 0 ? checkoutCash.changeDue : null,
       });
-      if (error && error.message.toLowerCase().includes('p_customer_name')) {
+      if (error && (error.message.toLowerCase().includes('p_customer_name') || error.message.toLowerCase().includes('p_cash_given'))) {
         const legacy = await supabase.rpc('edit_sale', editParams);
         data = legacy.data;
         error = legacy.error;
@@ -967,8 +969,10 @@ export function PosPanel({
       ...saleParams,
       p_customer_name: resolvedCustomerName || null,
       p_customer_phone: resolvedCustomerPhone || null,
+      p_cash_given: checkoutCash.cashGiven > 0 ? checkoutCash.cashGiven : null,
+      p_change_due: checkoutCash.cashGiven > 0 ? checkoutCash.changeDue : null,
     });
-    if (error && error.message.toLowerCase().includes('p_customer_name')) {
+    if (error && (error.message.toLowerCase().includes('p_customer_name') || error.message.toLowerCase().includes('p_cash_given'))) {
       const legacy = await supabase.rpc('complete_sale', saleParams);
       data = legacy.data;
       error = legacy.error;

@@ -25,6 +25,7 @@ import { initials, productTone } from '../lib/format';
 import {
   applyQueuedStockDeductions,
   clearOfflineSnapshot,
+  clearShopLocalStorage,
   loadQueuedSales,
   rememberSaleCustomer,
   removeQueuedSale,
@@ -158,8 +159,12 @@ export default function Home() {
         ...syncParams,
         p_customer_name: item.customerName || null,
         p_customer_phone: item.customerPhone || null,
+        p_cash_given: item.cashGiven ?? null,
+        p_change_due: item.changeDue ?? null,
+        p_receipt_number: item.receiptNumber,
+        p_created_at: item.createdAt,
       });
-      if (error && error.message.toLowerCase().includes('p_customer_name')) {
+      if (error && (error.message.toLowerCase().includes('p_customer_name') || error.message.toLowerCase().includes('p_cash_given') || error.message.toLowerCase().includes('p_receipt_number'))) {
         const legacy = await supabase.rpc('complete_sale', syncParams);
         data = legacy.data;
         error = legacy.error;
@@ -229,6 +234,10 @@ export default function Home() {
 
   async function restock(productId: string, quantity: number) {
     if (!supabase) return;
+    if (!navigator.onLine) {
+      setMessage('Reconnect to the internet to adjust stock.');
+      return;
+    }
     const { error } = await supabase.rpc('adjust_stock', {
       p_product_id: productId,
       p_quantity: quantity,
@@ -354,11 +363,14 @@ export default function Home() {
       items: toReceiptItems(items, products),
       customerName: sale.customerName ?? customer?.name ?? null,
       customerPhone: sale.customerPhone ?? customer?.phone ?? null,
+      cashGiven: sale.cashGiven,
+      changeDue: sale.changeDue,
     });
   }
 
   async function signOut() {
     clearOfflineSnapshot(shop?.userId);
+    clearShopLocalStorage(shop?.shopId, queuedCount === 0);
     sessionStorage.removeItem('framex_google_signup');
     await supabase?.auth.signOut();
     location.href = '/login';

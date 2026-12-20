@@ -306,4 +306,18 @@ describe('Security, RLS, and PWA checks', () => {
       g.localStorage = prevStorage;
     }
   });
+
+  it('hardens RLS privileges, RPC subscription checks, batch returns, and HTTP security headers', () => {
+    const sql016 = fs.readFileSync(path.join(root, 'supabase', 'migrations', '016_security_hardening_and_bugfixes.sql'), 'utf8');
+    assert.match(sql016, /revoke insert, update, delete on public\.sales from authenticated/i);
+    assert.match(sql016, /revoke execute on function public\.deduct_product_batches_fefo/i);
+    assert.match(sql016, /protect_customer_balance/i);
+    assert.match(sql016, /shop_subscription_is_active/i);
+    assert.match(sql016, /file_size_limit = 5242880/i);
+
+    const nextCfg = fs.readFileSync(path.join(root, 'next.config.ts'), 'utf8');
+    assert.match(nextCfg, /Content-Security-Policy/);
+    assert.match(nextCfg, /X-Frame-Options/);
+    assert.match(nextCfg, /X-Content-Type-Options/);
+  });
 });

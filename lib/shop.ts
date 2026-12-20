@@ -323,10 +323,7 @@ export async function loadSales(fromIso?: string, toIso?: string, shopId?: strin
   });
 
   if (!supabase) return offlineSales;
-  const runSalesQuery = async (withCustomerCols: boolean) => {
-    const cols = withCustomerCols
-      ? 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,customer_name,customer_phone,credit_amount,paid_amount,returned_amount,status,created_at'
-      : 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at';
+  const runSalesQuery = async (cols: string) => {
     let q = supabase!
       .from('sales')
       .select(cols)
@@ -335,9 +332,13 @@ export async function loadSales(fromIso?: string, toIso?: string, shopId?: strin
     if (toIso) q = q.lte('created_at', toIso);
     return q.limit(500);
   };
-  let { data, error } = await runSalesQuery(true);
-  if (error && error.message.toLowerCase().includes('customer_name')) {
-    const legacy = await runSalesQuery(false);
+  let { data, error } = await runSalesQuery(
+    'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,customer_name,customer_phone,cash_given,change_due,credit_amount,paid_amount,returned_amount,status,created_at',
+  );
+  if (error && (error.message.toLowerCase().includes('cash_given') || error.message.toLowerCase().includes('customer_name'))) {
+    const legacy = await runSalesQuery(
+      'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at',
+    );
     data = legacy.data;
     error = legacy.error;
   }
@@ -361,6 +362,8 @@ export async function loadSales(fromIso?: string, toIso?: string, shopId?: strin
       status: ((s.status as string) || 'completed') as Sale['status'],
       customerName: (s.customer_name as string | null | undefined) ?? memo?.name ?? null,
       customerPhone: (s.customer_phone as string | null | undefined) ?? memo?.phone ?? null,
+      cashGiven: s.cash_given != null ? Number(s.cash_given) : undefined,
+      changeDue: s.change_due != null ? Number(s.change_due) : undefined,
     } as Sale;
   });
   return [...offlineSales, ...onlineSales].sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -435,19 +438,19 @@ export async function loadDashboard(products: Product[], shopId?: string): Promi
   const today = startOfDay();
   const yesterday = daysAgo(1);
   const weekStart = daysAgo(6);
-  const runDashQuery = (withCustomerCols: boolean) => supabase!
+  const runDashQuery = (cols: string) => supabase!
     .from('sales')
-    .select(
-      withCustomerCols
-        ? 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,customer_name,customer_phone,credit_amount,paid_amount,returned_amount,status,created_at'
-        : 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at',
-    )
+    .select(cols)
     .gte('created_at', weekStart.toISOString())
     .order('created_at', { ascending: false });
 
-  let { data, error } = await runDashQuery(true);
-  if (error && error.message.toLowerCase().includes('customer_name')) {
-    const legacy = await runDashQuery(false);
+  let { data, error } = await runDashQuery(
+    'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,customer_name,customer_phone,cash_given,change_due,credit_amount,paid_amount,returned_amount,status,created_at',
+  );
+  if (error && (error.message.toLowerCase().includes('cash_given') || error.message.toLowerCase().includes('customer_name'))) {
+    const legacy = await runDashQuery(
+      'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at',
+    );
     data = legacy.data;
     error = legacy.error;
   }
@@ -476,6 +479,8 @@ export async function loadDashboard(products: Product[], shopId?: string): Promi
       status: ((s.status as string) || 'completed') as Sale['status'],
       customerName: (s.customer_name as string | null | undefined) ?? memo?.name ?? null,
       customerPhone: (s.customer_phone as string | null | undefined) ?? memo?.phone ?? null,
+      cashGiven: s.cash_given != null ? Number(s.cash_given) : undefined,
+      changeDue: s.change_due != null ? Number(s.change_due) : undefined,
     } as Sale;
   });
 
@@ -595,8 +600,34 @@ function dashboardFromSales(
 
 export const PRODUCT_UNITS = ['piece', 'pack', 'kg', 'gram', 'liter', 'milliliter'] as const;
 
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+export function validateImageFile(file: File): string | null {
+  if (file.size > MAX_IMAGE_BYTES) {
+    return 'Image must be 5 MB or smaller.';
+  }
+  if (file.type && !ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase())) {
+    return 'Only PNG, JPEG, or WebP images are allowed.';
+  }
+  return null;
+}
+
+export function friendlyDbError(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower.includes('products_shop_id_barcode_key') || (lower.includes('duplicate key') && lower.includes('barcode'))) {
+    return 'This barcode is already assigned to another product in your shop.';
+  }
+  if (lower.includes('categories_shop_parent_name_uniq') || lower.includes('categories_shop_id_name_key')) {
+    return 'A category with this name already exists here.';
+  }
+  return raw;
+}
+
 export async function uploadProductImage(shopId: string, file: File): Promise<{ url?: string; error?: string }> {
   if (!supabase) return { error: 'Supabase is not configured.' };
+  const validationError = validateImageFile(file);
+  if (validationError) return { error: validationError };
   const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const path = `${shopId}/products/${crypto.randomUUID()}-${safe}`;
   const upload = await supabase.storage.from('shop-assets').upload(path, file, { upsert: true });
