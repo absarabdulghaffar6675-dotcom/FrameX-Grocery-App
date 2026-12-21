@@ -1,8 +1,8 @@
 'use client';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Download, ReceiptText, RotateCcw, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
+import { BarChart3, CheckCircle2, Download, Minus, Plus, ReceiptText, RotateCcw, Trash2, TrendingUp, Wallet, X } from 'lucide-react';
 import { buildCsv, buildExcelWorkbookXml, downloadTextFile } from '../lib/export';
-import { daysAgo, money, todayIsoDate } from '../lib/format';
+import { daysAgo, isMetricUnitPair, money, resolveDualUnit, shortUnitLabel, todayIsoDate } from '../lib/format';
 import { loadExpenses, loadReturnItemsForSales, loadSaleItems, loadSales, toReceiptItems } from '../lib/shop';
 import { summarizeSalesWithReturns, type ReturnItemSummary } from '../lib/sales-summary';
 import { supabase } from '../lib/supabase/client';
@@ -38,6 +38,7 @@ export function ReportsPanel({
   const [returnQty, setReturnQty] = useState<Record<string, string>>({});
   const [refundMethod, setRefundMethod] = useState('Cash');
   const [returnReason, setReturnReason] = useState('');
+  const [returnError, setReturnError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -121,9 +122,9 @@ export function ReportsPanel({
         sale,
         items: sale.items.map((i) => ({
           name: i.product_name,
-          qty: i.quantity,
-          unit: products.find((p) => p.id === i.product_id)?.unit,
-          unitPrice: i.unit_price,
+          qty: i.display_qty ?? i.quantity,
+          unit: i.display_unit ?? products.find((p) => p.id === i.product_id)?.unit,
+          unitPrice: i.display_unit_price ?? i.unit_price,
           lineTotal: i.line_total,
         })),
         customerName: sale.customerName ?? customer?.name ?? null,
@@ -146,14 +147,79 @@ export function ReportsPanel({
     });
   }
 
+  const resolvedReturnRows = useMemo(() => {
+    const billRatio = returnSale && returnSale.subtotal > 0
+      ? Math.max(0, returnSale.total / returnSale.subtotal)
+      : 1;
+    return returnItems.map((item) => {
+      const product = products.find((p) => p.id === item.product_id);
+      const dual = product ? resolveDualUnit(product) : null;
+      const hasDisplay = Boolean(item.display_qty && item.display_unit && item.display_unit_price != null);
+      const isDiscreteSec = Boolean(
+        hasDisplay && dual && item.display_unit === dual.secondaryUnit
+        && !isMetricUnitPair(dual.primaryUnit, dual.secondaryUnit),
+      );
+      const conv = isDiscreteSec && dual ? dual.conversion : 1;
+      const soldDisplay = hasDisplay ? Number(item.display_qty) : item.quantity;
+      const returnedPrimary = item.returned_qty ?? 0;
+      const returnedDisplay = isDiscreteSec
+        ? Math.round(returnedPrimary * conv * 1000) / 1000
+        : Math.round(returnedPrimary * 1000) / 1000;
+      const leftPrimary = Math.max(0, item.quantity - returnedPrimary);
+      const leftDisplay = isDiscreteSec
+        ? Math.max(0, Math.round((soldDisplay - returnedDisplay) * 1000) / 1000)
+        : Math.max(0, Math.round(leftPrimary * 1000) / 1000);
+      const unitLabel = shortUnitLabel(hasDisplay ? item.display_unit! : (product?.unit ?? ''));
+      const displayPrice = hasDisplay ? Number(item.display_unit_price) : item.unit_price;
+      const isMetric = ['kg', 'liter', 'gram', 'milliliter'].includes(hasDisplay ? item.display_unit! : (product?.unit ?? ''));
+      const rawVal = returnQty[item.id] ?? '0';
+      const parsedQty = Number(rawVal);
+      const selectedDisplay = Number.isFinite(parsedQty) && parsedQty > 0
+        ? Math.min(leftDisplay, parsedQty)
+        : 0;
+      const selectedPrimary = selectedDisplay <= 0
+        ? 0
+        : Math.abs(selectedDisplay - leftDisplay) < 0.0005
+          ? leftPrimary
+          : (isDiscreteSec ? Number((selectedDisplay / conv).toFixed(6)) : selectedDisplay);
+      const lineRefund = Math.round(item.unit_price * selectedPrimary * billRatio * 100) / 100;
+      return {
+        item,
+        unitLabel,
+        displayPrice,
+        soldDisplay,
+        returnedDisplay,
+        leftDisplay,
+        leftPrimary,
+        isMetric,
+        rawVal,
+        selectedDisplay,
+        selectedPrimary,
+        lineRefund,
+      };
+    });
+  }, [returnItems, returnQty, returnSale, products]);
+
+  const returnSummary = useMemo(() => {
+    const returnableCount = resolvedReturnRows.filter((r) => r.leftDisplay > 0).length;
+    const selectedCount = resolvedReturnRows.filter((r) => r.selectedDisplay > 0).length;
+    const allSelected = returnableCount > 0 && resolvedReturnRows
+      .filter((r) => r.leftDisplay > 0)
+      .every((r) => Math.abs(r.selectedDisplay - r.leftDisplay) < 0.0005);
+    const rawRefund = resolvedReturnRows.reduce((s, r) => s + r.lineRefund, 0);
+    const maxBillRefund = returnSale ? Math.max(0, returnSale.total - returnSale.returned_amount) : rawRefund;
+    const totalRefund = Math.min(maxBillRefund, Math.round(rawRefund * 100) / 100);
+    return { returnableCount, selectedCount, allSelected, totalRefund, maxBillRefund };
+  }, [resolvedReturnRows, returnSale]);
+
   async function openReturn(sale: Sale) {
     setReturnSale(sale);
+    setReturnError('');
+    setReturnItems([]);
     const items = await loadSaleItems(sale.id);
     setReturnItems(items);
     const defaults: Record<string, string> = {};
     for (const item of items) {
-      // Do not preselect every line. The cashier explicitly chooses only the
-      // items being returned, so a one-item return cannot empty the whole bill.
       defaults[item.id] = '0';
     }
     setReturnQty(defaults);
@@ -161,17 +227,24 @@ export function ReportsPanel({
     setReturnReason('');
   }
 
+  function setLineReturnQty(itemId: string, nextDisplay: number, maxDisplay: number) {
+    setReturnError('');
+    const clamped = Math.max(0, Math.min(maxDisplay, Number(nextDisplay.toFixed(3))));
+    setReturnQty((prev) => ({ ...prev, [itemId]: clamped === 0 ? '0' : String(clamped) }));
+  }
+
   async function submitReturn(e: FormEvent) {
     e.preventDefault();
     if (!supabase || !returnSale) return;
-    const payloadItems = returnItems
-      .map((item) => ({ sale_item_id: item.id, quantity: Number(returnQty[item.id] || 0) }))
-      .filter((i) => i.quantity > 0);
+    const payloadItems = resolvedReturnRows
+      .filter((r) => r.selectedPrimary > 0)
+      .map((r) => ({ sale_item_id: r.item.id, quantity: r.selectedPrimary }));
     if (!payloadItems.length) {
-      setMessage('Enter a return quantity for at least one item.');
+      setReturnError('Choose at least 1 item above to return.');
       return;
     }
     setBusy(true);
+    setReturnError('');
     const { error } = await supabase.rpc('process_sale_return', {
       p_sale_id: returnSale.id,
       p_items: payloadItems,
@@ -180,7 +253,7 @@ export function ReportsPanel({
     });
     setBusy(false);
     if (error) {
-      setMessage(error.message);
+      setReturnError(error.message);
       return;
     }
     setReturnSale(null);
@@ -395,46 +468,197 @@ export function ReportsPanel({
 
       {returnSale && (
         <div className="modal" onClick={() => setReturnSale(null)}>
-          <div className="scan-modal" style={{ textAlign: 'left', width: 'min(520px,100%)' }} onClick={(e) => e.stopPropagation()}>
-            <button className="close" type="button" onClick={() => setReturnSale(null)}><X /></button>
-            <h2 style={{ margin: '0 0 8px' }}>Return items · #{returnSale.receipt_number}</h2>
-            <p>Returned quantities go straight back into stock.</p>
-            <form className="stack-form" onSubmit={submitReturn} style={{ marginTop: 12 }}>
-              <button type="button" className="mini-btn warn" onClick={() => setReturnQty(Object.fromEntries(returnItems.map((item) => [item.id, String(Math.max(0, item.quantity - (item.returned_qty ?? 0)))])))}>Return full bill</button>
-              {returnItems.map((item) => {
-                const maxRet = Math.max(0, item.quantity - (item.returned_qty ?? 0));
-                return (
-                  <div key={item.id} className="return-line">
-                    <div>
-                      <b>{item.product_name}</b>
-                      <small>Sold: {item.quantity} · Returned: {item.returned_qty ?? 0} · {money(item.unit_price, shop.currency)}</small>
-                    </div>
-                    <input
-                      type="number"
-                      min="0"
-                      max={maxRet}
-                      step="0.001"
-                      disabled={maxRet <= 0}
-                      value={returnQty[item.id] ?? '0'}
-                      onChange={(e) => setReturnQty({ ...returnQty, [item.id]: e.target.value })}
-                    />
+          <div className="scan-modal return-modal" onClick={(e) => e.stopPropagation()}>
+            <button className="close" type="button" aria-label="Close return panel" onClick={() => setReturnSale(null)}><X size={18} /></button>
+
+            <div className="return-modal-head">
+              <span className="return-head-ico"><RotateCcw size={20} /></span>
+              <div>
+                <div className="return-title-row">
+                  <h2>Process Return</h2>
+                  <span className="return-receipt-pill">#{returnSale.receipt_number}</span>
+                </div>
+                <p>
+                  Bill: <b>{money(returnSale.total, shop.currency)}</b>
+                  {returnSale.returned_amount > 0 && <> · Left: <b>{money(returnSummary.maxBillRefund, shop.currency)}</b></>}
+                  {' · '}Items return straight to stock.
+                </p>
+              </div>
+            </div>
+
+            <form className="return-form" onSubmit={submitReturn}>
+              <div className="return-toolbar">
+                <span>
+                  {returnSummary.selectedCount > 0
+                    ? `${returnSummary.selectedCount} item${returnSummary.selectedCount === 1 ? '' : 's'} selected to return`
+                    : returnSummary.returnableCount > 0
+                      ? 'Choose which items the customer returned'
+                      : 'All items on this bill were already returned'}
+                </span>
+                {returnSummary.returnableCount > 0 && (
+                  <div className="return-toolbar-btns">
+                    <button
+                      type="button"
+                      className={`return-quick-btn ${returnSummary.allSelected ? 'active' : ''}`}
+                      onClick={() => {
+                        setReturnError('');
+                        setReturnQty(Object.fromEntries(
+                          resolvedReturnRows.map((r) => [r.item.id, String(r.leftDisplay)]),
+                        ));
+                      }}
+                    >
+                      Return all left
+                    </button>
+                    {returnSummary.selectedCount > 0 && (
+                      <button
+                        type="button"
+                        className="return-quick-btn clear"
+                        onClick={() => {
+                          setReturnError('');
+                          setReturnQty(Object.fromEntries(resolvedReturnRows.map((r) => [r.item.id, '0'])));
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
                   </div>
-                );
-              })}
+                )}
+              </div>
+
+              <div className="return-items-list">
+                {resolvedReturnRows.map((row) => {
+                  const { item, unitLabel, displayPrice, soldDisplay, returnedDisplay, leftDisplay, isMetric, rawVal, selectedDisplay, lineRefund } = row;
+                  const unitSuffix = unitLabel ? ` ${unitLabel}` : '';
+                  const stepSize = isMetric ? 0.5 : 1;
+
+                  if (leftDisplay <= 0) {
+                    return (
+                      <div key={item.id} className="return-card is-done">
+                        <div className="return-card-info">
+                          <b>{item.product_name}</b>
+                          <small>Sold: {soldDisplay}{unitSuffix} · {money(displayPrice, shop.currency)}{unitLabel ? `/${unitLabel}` : ''}</small>
+                        </div>
+                        <span className="return-done-pill">
+                          <CheckCircle2 size={14} /> Already returned ({returnedDisplay}{unitSuffix})
+                        </span>
+                      </div>
+                    );
+                  }
+
+                  const atMax = Math.abs(selectedDisplay - leftDisplay) < 0.0005;
+                  return (
+                    <div key={item.id} className={`return-card ${selectedDisplay > 0 ? 'is-selected' : ''}`}>
+                      <div className="return-card-info">
+                        <b>{item.product_name}</b>
+                        <div className="return-meta-tags">
+                          <span>Sold: {soldDisplay}{unitSuffix}</span>
+                          <span>{money(displayPrice, shop.currency)}{unitLabel ? `/${unitLabel}` : ''}</span>
+                          {returnedDisplay > 0 && <span className="warn">Returned: {returnedDisplay}</span>}
+                          <span className="left">Max return: {leftDisplay}{unitSuffix}</span>
+                        </div>
+                      </div>
+                      <div className="return-card-ctrl">
+                        <div className="return-ctrl-row">
+                          <div className="return-stepper">
+                            <button
+                              type="button"
+                              aria-label={`Decrease ${item.product_name} return`}
+                              disabled={selectedDisplay <= 0}
+                              onClick={() => setLineReturnQty(item.id, selectedDisplay - stepSize, leftDisplay)}
+                            >
+                              <Minus size={14} />
+                            </button>
+                            <input
+                              aria-label={`${item.product_name} return quantity`}
+                              type="number"
+                              min="0"
+                              max={leftDisplay}
+                              step="any"
+                              value={rawVal}
+                              onChange={(e) => {
+                                setReturnError('');
+                                const next = e.target.value;
+                                if (next === '') {
+                                  setReturnQty((prev) => ({ ...prev, [item.id]: '' }));
+                                  return;
+                                }
+                                const num = Number(next);
+                                if (!Number.isFinite(num) || num < 0) return;
+                                setReturnQty((prev) => ({ ...prev, [item.id]: String(Math.min(leftDisplay, num)) }));
+                              }}
+                              onBlur={() => {
+                                if (!rawVal.trim()) setReturnQty((prev) => ({ ...prev, [item.id]: '0' }));
+                              }}
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Increase ${item.product_name} return`}
+                              disabled={atMax}
+                              onClick={() => setLineReturnQty(item.id, selectedDisplay + stepSize, leftDisplay)}
+                            >
+                              <Plus size={14} />
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            className={`return-max-btn ${atMax ? 'active' : ''}`}
+                            onClick={() => setLineReturnQty(item.id, atMax ? 0 : leftDisplay, leftDisplay)}
+                          >
+                            {atMax ? 'All ✓' : 'Max'}
+                          </button>
+                        </div>
+                        <small className={`return-line-refund ${selectedDisplay > 0 ? 'active' : ''}`}>
+                          {selectedDisplay > 0
+                            ? `Refund: ${money(lineRefund, shop.currency)}`
+                            : `Tap + or Max to return${unitSuffix}`}
+                        </small>
+                      </div>
+                    </div>
+                  );
+                })}
+                {!returnItems.length && <p className="empty-copy">Loading bill items…</p>}
+              </div>
+
+              <div className={`return-summary-box ${returnSummary.totalRefund > 0 ? 'active' : ''}`}>
+                <div>
+                  <small>Total refund to customer</small>
+                  <b>
+                    {refundMethod === 'Credit Adjustment'
+                      ? 'Deducted from customer Khata balance'
+                      : `Give ${money(returnSummary.totalRefund, shop.currency)} back via ${refundMethod}`}
+                  </b>
+                  {returnSale.discount > 0 && <small className="note">Proportional bill discount applied</small>}
+                </div>
+                <strong className="return-total-amt">{money(returnSummary.totalRefund, shop.currency)}</strong>
+              </div>
+
               <div className="two-col">
-                <label>Refund method
+                <label>How are you refunding?
                   <select value={refundMethod} onChange={(e) => setRefundMethod(e.target.value)}>
-                    <option>Cash</option>
-                    <option>JazzCash</option>
-                    <option>Card</option>
-                    {returnSale.customer_id && <option>Credit Adjustment</option>}
+                    <option value="Cash">Cash</option>
+                    <option value="JazzCash">JazzCash</option>
+                    <option value="Card">Card</option>
+                    {returnSale.customer_id && <option value="Credit Adjustment">Credit Adjustment (Reduce Khata)</option>}
                   </select>
                 </label>
                 <label>Reason (optional)
-                  <input value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Damaged / changed mind" />
+                  <input value={returnReason} onChange={(e) => setReturnReason(e.target.value)} placeholder="Damaged / expired / changed mind" />
                 </label>
               </div>
-              <button type="submit" className="green wide" disabled={busy}>{busy ? 'Processing…' : 'Confirm return'}</button>
+
+              {returnError && <p className="return-error">{returnError}</p>}
+
+              <button
+                type="submit"
+                className="green wide"
+                disabled={busy || returnSummary.selectedCount === 0}
+              >
+                {busy
+                  ? 'Processing return…'
+                  : returnSummary.selectedCount === 0
+                    ? 'Select items above to return'
+                    : `Confirm Return · ${money(returnSummary.totalRefund, shop.currency)}`}
+              </button>
             </form>
           </div>
         </div>

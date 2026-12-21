@@ -7,6 +7,7 @@ import { buildCsv, buildExcelWorkbookXml, escapeCsvCell } from '../lib/export.ts
 import { buildEscPosReceiptBytes } from '../lib/printer.ts';
 import { encodeBarcodeRuns, generateEan13Barcode, isValidEan13 } from '../lib/barcode.ts';
 import { summarizeSalesWithReturns } from '../lib/sales-summary.ts';
+import { checkDualUnitAutoPromote, formatDualStock, localIsoDate, resolveDualUnit, shortUnitLabel } from '../lib/format.ts';
 import {
   computeNextReceiptNumber,
   enqueueOfflineSale,
@@ -14,6 +15,7 @@ import {
   loadOfflineSnapshot,
   loadQueuedSales,
   parseReceiptSeq,
+  queuedSaleToSale,
   saveOfflineSnapshot,
 } from '../lib/offline-queue.ts';
 
@@ -319,5 +321,107 @@ describe('Security, RLS, and PWA checks', () => {
     assert.match(nextCfg, /Content-Security-Policy/);
     assert.match(nextCfg, /X-Frame-Options/);
     assert.match(nextCfg, /X-Content-Type-Options/);
+  });
+
+  it('resolves dual-unit prices, formats split carton/piece stock cleanly, and checks 017 migration', () => {
+    assert.equal(shortUnitLabel('gram'), 'g');
+    assert.equal(shortUnitLabel('milliliter'), 'ml');
+    assert.equal(shortUnitLabel('liter'), 'L');
+    assert.equal(shortUnitLabel('carton'), 'carton');
+
+    const dual = resolveDualUnit({
+      unit: 'carton',
+      secondary_unit: 'piece',
+      unit_conversion: 12,
+      secondary_sale_price: 100,
+      secondary_wholesale_price: 92,
+    });
+    assert.ok(dual);
+    assert.equal(dual.primaryUnit, 'carton');
+    assert.equal(dual.secondaryUnit, 'piece');
+    assert.equal(dual.conversion, 12);
+    assert.equal(dual.secondarySalePrice, 100);
+    assert.equal(dual.secondaryWholesalePrice, 92);
+
+    assert.equal(checkDualUnitAutoPromote(18, 'piece', 'carton', 'piece', 18), 1);
+    assert.equal(checkDualUnitAutoPromote(36, 'piece', 'carton', 'piece', 18), 2);
+    assert.equal(checkDualUnitAutoPromote(17, 'piece', 'carton', 'piece', 18), null);
+    assert.equal(checkDualUnitAutoPromote(19, 'piece', 'carton', 'piece', 18), null);
+    assert.equal(checkDualUnitAutoPromote(1000, 'gram', 'kg', 'gram', 1000), null);
+
+    const fallbackDual = resolveDualUnit({
+      unit: 'carton',
+      secondary_unit: 'piece',
+      unit_conversion: 12,
+      secondary_sale_price: null,
+    });
+    assert.ok(fallbackDual);
+    assert.equal(fallbackDual.secondarySalePrice, null);
+
+    assert.equal(formatDualStock(4.5, 'carton', 'piece', 12), '4 carton, 6 piece');
+    // 11/12 repeating binary fraction (5/12 -> 0.416666...) must round cleanly without losing a piece
+    assert.equal(formatDualStock(5 / 12, 'carton', 'piece', 12), '5 piece');
+    assert.equal(formatDualStock(11 / 12, 'carton', 'piece', 12), '11 piece');
+    assert.equal(formatDualStock(1 - 1 / 12 + 0.000001, 'carton', 'piece', 12), '11 piece');
+    assert.equal(formatDualStock(0, 'carton', 'piece', 12), 'Sold out');
+    assert.equal(formatDualStock(2.5, 'kg'), '2.5 kg');
+
+    const sql017 = fs.readFileSync(path.join(root, 'supabase', 'migrations', '017_dual_units.sql'), 'utf8');
+    assert.match(sql017, /secondary_unit text/i);
+    assert.match(sql017, /unit_conversion numeric\(12,4\)/i);
+    assert.match(sql017, /secondary_sale_price numeric\(12,2\)/i);
+    assert.match(sql017, /stock_quantity \+ 0\.0001 < v_qty/i);
+    assert.match(sql017, /display_unit_price/i);
+
+    const sql018 = fs.readFileSync(path.join(root, 'supabase', 'migrations', '018_secondary_wholesale.sql'), 'utf8');
+    assert.match(sql018, /secondary_wholesale_price numeric\(12,2\)/i);
+
+    const sql019 = fs.readFileSync(path.join(root, 'supabase', 'migrations', '019_edit_sale_returns.sql'), 'utf8');
+    assert.match(sql019, /insert into public\.sale_returns/i);
+    assert.match(sql019, /insert into public\.sale_return_items/i);
+    assert.match(sql019, /returned_amount = round\(v_total_return_refund, 2\)/i);
+    assert.match(sql019, /partial_return/i);
+
+    const sql020 = fs.readFileSync(path.join(root, 'supabase', 'migrations', '020_audit_hardening.sql'), 'utf8');
+    assert.match(sql020, /drop function if exists public\.complete_sale/i);
+    assert.match(sql020, /drop function if exists public\.edit_sale/i);
+    assert.match(sql020, /protect_customer_insert_and_delete/i);
+    assert.match(sql020, /products_non_negative_stock_chk/i);
+    assert.match(sql020, /Invalid refund method/i);
+  });
+
+  it('formats local dates without UTC drift and matches primary item_count on offline bills', () => {
+    const earlyMorningLocal = new Date(2026, 11, 21, 0, 15, 0);
+    assert.equal(localIsoDate(earlyMorningLocal), '2026-12-21');
+
+    const offlineSale = queuedSaleToSale({
+      localId: 'loc-dual',
+      shopId: 'shop-1',
+      receiptNumber: 'FX-000100',
+      createdAt: '2026-12-21T00:15:00Z',
+      items: [
+        {
+          product_id: 'p1',
+          product_name: 'Juice Carton',
+          quantity: 0.25,
+          display_qty: 3,
+          display_unit: 'piece',
+          display_unit_price: 100,
+          unit_price: 1200,
+          purchase_price: 900,
+          line_total: 300,
+        },
+      ],
+      paymentMethod: 'Cash',
+      discount: 0,
+      tax: 0,
+      customerId: null,
+      creditAmount: 0,
+      subtotal: 300,
+      total: 300,
+      profit: 75,
+      itemCount: 3,
+    });
+    assert.equal(offlineSale.item_count, 0.25);
   });
 });

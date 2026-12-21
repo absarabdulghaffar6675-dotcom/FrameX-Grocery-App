@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { buildCsv, downloadTextFile } from '../../lib/export';
+import { clearAppCaches } from '../../lib/offline-queue';
 import { supabase } from '../../lib/supabase/client';
 import styles from './admin.module.css';
 
@@ -203,6 +204,7 @@ export default function AdminPage() {
   }
 
   async function signOut() {
+    await clearAppCaches();
     await supabase?.auth.signOut();
     location.href = '/login';
   }

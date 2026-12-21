@@ -1,6 +1,7 @@
 'use client';
 import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { clearAppCaches } from '../../lib/offline-queue';
 import { platform } from '../../lib/platform';
 import { validateImageFile } from '../../lib/shop';
 import { supabase } from '../../lib/supabase/client';
@@ -178,6 +179,7 @@ export default function SubscriptionPage() {
               <button
                 type="button"
                 onClick={async () => {
+                  await clearAppCaches();
                   await supabase?.auth.signOut();
                   location.href = '/login';
                 }}

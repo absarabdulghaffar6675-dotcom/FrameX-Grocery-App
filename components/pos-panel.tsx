@@ -3,10 +3,10 @@ import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useSta
 import { CreditCard, Minus, PauseCircle, PlayCircle, Plus, Search, Sparkles, Trash2, UserRound, X } from 'lucide-react';
 import { InlineBarcodeScanner, type InlineScanOutcome } from './inline-barcode-scanner';
 import { generateEan13Barcode } from '../lib/barcode';
-import { money, productTone } from '../lib/format';
+import { checkDualUnitAutoPromote, formatDualStock, isMetricUnitPair, localIsoDate, money, productTone, shortUnitLabel } from '../lib/format';
 import { computeCartTotals, computeCashChange, type DiscountType } from '../lib/pos-math';
 import { enqueueOfflineSale, getNextOfflineReceiptNumber, rememberSaleCustomer } from '../lib/offline-queue';
-import { PRODUCT_UNITS, friendlyDbError, toCartProduct, uploadProductImage } from '../lib/shop';
+import { PRODUCT_UNITS, UNIT_CONVERSION_PRESETS, friendlyDbError, loadSaleItems, toCartProduct, toReceiptItems, uploadProductImage } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { ReceiptPayload } from '../lib/printer';
 import type { CartLine, Category, Customer, HeldBill, Product, Sale, ShopContext } from '../lib/types';
@@ -22,6 +22,11 @@ type QuickAddDraft = {
   minimum_stock: string;
   barcode: string;
   unit: string;
+  secondary_unit: string;
+  unit_conversion: string;
+  secondary_sale_price: string;
+  secondary_wholesale_price: string;
+  stock_entry_unit: 'primary' | 'secondary';
   category_id: string;
   subcategory_id: string;
   new_category: string;
@@ -185,33 +190,121 @@ export function PosPanel({
   );
   const cartQuantityLabel = useMemo(() => cart.map((line) => `${line.qty} ${line.unit}`).join(', '), [cart]);
 
+  function linePrimaryUnit(line: CartLine) {
+    return line.primary_unit || line.unit;
+  }
+
+  function lineConversion(line: CartLine) {
+    if (line.unit_conversion && line.unit_conversion > 1) return line.unit_conversion;
+    const primary = linePrimaryUnit(line);
+    if (primary === 'kg' || line.unit === 'gram') return 1000;
+    if (primary === 'liter' || line.unit === 'milliliter') return 1000;
+    return 1;
+  }
+
+  function lineSecondaryUnit(line: CartLine) {
+    if (line.secondary_unit && lineConversion(line) > 1 && line.secondary_unit !== linePrimaryUnit(line)) {
+      return line.secondary_unit;
+    }
+    const primary = linePrimaryUnit(line);
+    if (primary === 'kg') return 'gram';
+    if (primary === 'liter') return 'milliliter';
+    return null;
+  }
+
+  function isOnSecondaryUnit(line: CartLine) {
+    const sec = lineSecondaryUnit(line);
+    return Boolean(sec && line.unit === sec);
+  }
+
+  function isMetricFractionUnit(line: CartLine) {
+    const primary = linePrimaryUnit(line);
+    return (primary === 'kg' && line.unit === 'gram') || (primary === 'liter' && line.unit === 'milliliter');
+  }
+
+  function rateInputScale(line: CartLine) {
+    return isMetricFractionUnit(line) ? 1000 : 1;
+  }
+
   function storedQuantity(line: CartLine) {
-    if (line.unit === 'gram' || line.unit === 'milliliter') return line.qty / 1000;
+    if (isOnSecondaryUnit(line)) return Number((line.qty / lineConversion(line)).toFixed(6));
     return line.qty;
   }
 
-  function baseUnitScale(unit: string) {
-    return unit === 'gram' || unit === 'milliliter' ? 1000 : 1;
+  function baseRateValue(line: CartLine) {
+    return Math.round(line.price * rateInputScale(line) * 100) / 100;
   }
 
-  function baseRateValue(line: CartLine) {
-    return Math.round(line.price * baseUnitScale(line.unit) * 100) / 100;
+  function expectedRateForUnit(line: CartLine, targetUnit: string, mode: 'retail' | 'wholesale') {
+    const prim = linePrimaryUnit(line);
+    const sec = lineSecondaryUnit(line);
+    const conv = lineConversion(line);
+    const isSecTarget = Boolean(sec && targetUnit === sec);
+    const isMetricTarget = (prim === 'kg' && targetUnit === 'gram') || (prim === 'liter' && targetUnit === 'milliliter');
+    const retailBase = line.retail_price ?? (isOnSecondaryUnit(line) ? Math.round(line.price * conv * 100) / 100 : baseRateValue(line));
+    const primaryWs = Number(line.wholesale_price ?? 0) > 0
+      ? Number(line.wholesale_price)
+      : (line.secondary_wholesale_price != null && line.secondary_wholesale_price > 0 && conv > 1
+        ? Math.round(line.secondary_wholesale_price * conv * 100) / 100
+        : 0);
+
+    if (mode === 'wholesale' && (primaryWs > 0 || Number(line.secondary_wholesale_price ?? 0) > 0)) {
+      if (isSecTarget && !isMetricTarget) {
+        return line.secondary_wholesale_price != null && line.secondary_wholesale_price > 0
+          ? line.secondary_wholesale_price
+          : Math.round((primaryWs / conv) * 100) / 100;
+      }
+      return primaryWs;
+    }
+    if (isSecTarget && !isMetricTarget) {
+      return line.secondary_sale_price != null && line.secondary_sale_price > 0
+        ? line.secondary_sale_price
+        : Math.round((retailBase / conv) * 100) / 100;
+    }
+    return retailBase;
+  }
+
+  function expectedUnitRate(line: CartLine, mode: 'retail' | 'wholesale') {
+    return expectedRateForUnit(line, line.unit, mode);
   }
 
   function resolvedRateMode(line: CartLine): 'retail' | 'wholesale' | 'custom' {
     if (line.rate_mode) return line.rate_mode;
     const base = baseRateValue(line);
-    const wholesale = Number(line.wholesale_price ?? 0);
-    if (wholesale > 0 && Math.abs(base - wholesale) < 0.005) return 'wholesale';
-    if (line.retail_price !== undefined && Math.abs(base - line.retail_price) >= 0.005) return 'custom';
+    const hasWs = Number(line.wholesale_price ?? 0) > 0 || Number(line.secondary_wholesale_price ?? 0) > 0;
+    if (hasWs && Math.abs(base - expectedUnitRate(line, 'wholesale')) < 0.01) return 'wholesale';
+    if (line.retail_price !== undefined && Math.abs(base - expectedUnitRate(line, 'retail')) >= 0.01) return 'custom';
     return 'retail';
   }
 
+  function applyQtyWithAutoPromote(line: CartLine, rawQty: number): { nextLine: CartLine; promoted: boolean } {
+    const cappedQty = Math.min(line.stock, rawQty);
+    const prim = linePrimaryUnit(line);
+    const sec = lineSecondaryUnit(line);
+    const conv = lineConversion(line);
+    const promotedWhole = checkDualUnitAutoPromote(cappedQty, line.unit, prim, sec, conv);
+    if (promotedWhole === null) {
+      return { nextLine: { ...line, qty: cappedQty }, promoted: false };
+    }
+    const mode = resolvedRateMode(line);
+    const nextStock = Number((line.stock / conv).toFixed(6));
+    const nextQty = Math.min(nextStock, promotedWhole);
+    const nextPrice = mode === 'custom'
+      ? Math.round(line.price * conv * 100) / 100
+      : expectedRateForUnit(line, prim, mode);
+    return {
+      nextLine: { ...line, unit: prim, qty: nextQty, price: nextPrice, purchase: line.purchase * conv, stock: nextStock },
+      promoted: true,
+    };
+  }
+
   function receiptRate(line: CartLine) {
-    if (line.unit === 'gram') return { price: line.price * 1000, unit: 'kg' };
-    if (line.unit === 'milliliter') return { price: line.price * 1000, unit: 'L' };
+    if (isMetricFractionUnit(line)) {
+      return { price: line.price * 1000, unit: linePrimaryUnit(line) === 'kg' ? 'kg' : 'L' };
+    }
     if (line.unit === 'kg') return { price: line.price, unit: 'kg' };
     if (line.unit === 'liter') return { price: line.price, unit: 'L' };
+    if (lineSecondaryUnit(line)) return { price: line.price, unit: shortUnitLabel(line.unit) };
     return { price: line.price, unit: undefined };
   }
 
@@ -252,6 +345,10 @@ export function PosPanel({
       setMessage(`${product.name} is out of stock.`);
       return;
     }
+    if (product.expiry_date && product.expiry_date < localIsoDate()) {
+      setMessage(`${product.name} expired on ${product.expiry_date} and cannot be sold.`);
+      return;
+    }
     setRateInputs((current) => {
       if (!(product.id in current)) return current;
       const copy = { ...current };
@@ -264,18 +361,24 @@ export function PosPanel({
       return current.map((line, lineIndex) => {
         if (lineIndex !== index) return line;
         const qty = Math.min(line.stock, line.qty + 1);
-        if (rateMode === 'wholesale' && Number(product.wholesale_price ?? 0) > 0) {
-          const nextPrice = product.wholesale_price / baseUnitScale(line.unit);
-          return {
+        const hasWs = Number(product.wholesale_price ?? 0) > 0 || Number(product.secondary_wholesale_price ?? 0) > 0;
+        let workingLine = line;
+        if (rateMode === 'wholesale' && hasWs) {
+          const updatedLine: CartLine = {
             ...line,
-            qty,
-            price: nextPrice,
             wholesale_price: product.wholesale_price,
             retail_price: product.sale_price,
+            secondary_sale_price: product.secondary_sale_price ?? line.secondary_sale_price ?? null,
+            secondary_wholesale_price: product.secondary_wholesale_price ?? line.secondary_wholesale_price ?? null,
+          };
+          const wsRate = expectedRateForUnit(updatedLine, updatedLine.unit, 'wholesale');
+          workingLine = {
+            ...updatedLine,
+            price: isMetricFractionUnit(updatedLine) ? wsRate / 1000 : wsRate,
             rate_mode: 'wholesale',
           };
         }
-        return { ...line, qty };
+        return applyQtyWithAutoPromote(workingLine, qty).nextLine;
       });
     });
   }, [setCart]);
@@ -303,6 +406,9 @@ export function PosPanel({
     }
     if (match.stock_quantity <= 0) {
       return { ok: false, label: `${match.name} is out of stock.` };
+    }
+    if (match.expiry_date && match.expiry_date < localIsoDate()) {
+      return { ok: false, label: `${match.name} expired on ${match.expiry_date} and cannot be sold.` };
     }
     add(match);
     return { ok: true, label: `Added ${match.name} (${money(match.sale_price, currency)})` };
@@ -365,25 +471,42 @@ export function PosPanel({
   }
 
   function changeQty(index: number, delta: number) {
-    const lineId = cart[index]?.id;
-    if (lineId) clearAmountKey(lineId);
+    const existing = cart[index];
+    if (existing) {
+      clearAmountKey(existing.id);
+      const step = ['kg', 'liter'].includes(existing.unit) ? 0.1 : existing.unit === 'gram' || existing.unit === 'milliliter' ? 100 : 1;
+      const candidate = Math.min(existing.stock, Math.max(step, Number((existing.qty + delta * step).toFixed(3))));
+      if (checkDualUnitAutoPromote(candidate, existing.unit, linePrimaryUnit(existing), lineSecondaryUnit(existing), lineConversion(existing)) !== null) {
+        clearRateKey(existing.id);
+      }
+    }
     setCart((current) => current.map((line, lineIndex) => {
       if (lineIndex !== index) return line;
       const step = ['kg', 'liter'].includes(line.unit) ? 0.1 : line.unit === 'gram' || line.unit === 'milliliter' ? 100 : 1;
-      return { ...line, qty: Math.min(line.stock, Math.max(step, Number((line.qty + delta * step).toFixed(3)))) };
+      const targetQty = Math.max(step, Number((line.qty + delta * step).toFixed(3)));
+      return applyQtyWithAutoPromote(line, targetQty).nextLine;
     }));
   }
 
   function setQuantity(index: number, raw: string) {
-    const lineId = cart[index]?.id;
-    if (lineId) clearAmountKey(lineId);
+    const existing = cart[index];
+    if (existing) clearAmountKey(existing.id);
     if (raw === '') {
       setCart((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: 0 } : line));
       return;
     }
     const next = Number(raw);
     if (!Number.isFinite(next) || next < 0) return;
-    setCart((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: Math.min(line.stock, next) } : line));
+    if (existing) {
+      const capped = Math.min(existing.stock, next);
+      if (checkDualUnitAutoPromote(capped, existing.unit, linePrimaryUnit(existing), lineSecondaryUnit(existing), lineConversion(existing)) !== null) {
+        clearRateKey(existing.id);
+      }
+    }
+    setCart((current) => current.map((line, lineIndex) => {
+      if (lineIndex !== index) return line;
+      return applyQtyWithAutoPromote(line, next).nextLine;
+    }));
   }
 
   function setAmountQuantity(index: number, raw: string) {
@@ -403,14 +526,12 @@ export function PosPanel({
     const line = cart[index];
     if (!line) return;
     clearRateKey(line.id);
-    const baseRate = nextMode === 'wholesale' && Number(line.wholesale_price ?? 0) > 0
-      ? Number(line.wholesale_price)
-      : Number(line.retail_price ?? baseRateValue(line));
-    const nextPrice = baseRate / baseUnitScale(line.unit);
+    const targetRate = expectedUnitRate(line, nextMode);
+    const nextPrice = targetRate / rateInputScale(line);
     const activeAmount = Number(amountInputs[line.id] || 0);
     setCart((current) => current.map((item, lineIndex) => {
       if (lineIndex !== index) return item;
-      const nextQty = activeAmount > 0 && nextPrice > 0 && ['kg', 'gram', 'liter', 'milliliter'].includes(item.unit)
+      const nextQty = activeAmount > 0 && nextPrice > 0 && Boolean(lineSecondaryUnit(item))
         ? Math.min(item.stock, Number((activeAmount / nextPrice).toFixed(3)))
         : item.qty;
       return { ...item, price: nextPrice, rate_mode: nextMode, qty: nextQty };
@@ -422,20 +543,21 @@ export function PosPanel({
     if (!line) return;
     setRateInputs((current) => ({ ...current, [line.id]: raw }));
     if (raw.trim() === '') return;
-    const nextBaseRate = Number(raw);
-    if (!Number.isFinite(nextBaseRate) || nextBaseRate < 0) return;
-    const nextPrice = nextBaseRate / baseUnitScale(line.unit);
+    const nextInputRate = Number(raw);
+    if (!Number.isFinite(nextInputRate) || nextInputRate < 0) return;
+    const nextPrice = nextInputRate / rateInputScale(line);
     const activeAmount = Number(amountInputs[line.id] || 0);
     setCart((current) => current.map((item, lineIndex) => {
       if (lineIndex !== index) return item;
-      const wholesale = Number(item.wholesale_price ?? 0);
-      const retail = item.retail_price;
-      const nextMode: 'retail' | 'wholesale' | 'custom' = wholesale > 0 && Math.abs(nextBaseRate - wholesale) < 0.005
+      const wholesale = Number(item.wholesale_price ?? 0) + Number(item.secondary_wholesale_price ?? 0);
+      const retailExpected = expectedUnitRate(item, 'retail');
+      const wsExpected = expectedUnitRate(item, 'wholesale');
+      const nextMode: 'retail' | 'wholesale' | 'custom' = wholesale > 0 && Math.abs(nextInputRate - wsExpected) < 0.01
         ? 'wholesale'
-        : retail !== undefined && Math.abs(nextBaseRate - retail) < 0.005
+        : item.retail_price !== undefined && Math.abs(nextInputRate - retailExpected) < 0.01
           ? 'retail'
           : 'custom';
-      const nextQty = activeAmount > 0 && nextPrice > 0 && ['kg', 'gram', 'liter', 'milliliter'].includes(item.unit)
+      const nextQty = activeAmount > 0 && nextPrice > 0 && Boolean(lineSecondaryUnit(item))
         ? Math.min(item.stock, Number((activeAmount / nextPrice).toFixed(3)))
         : item.qty;
       return { ...item, price: nextPrice, rate_mode: nextMode, qty: nextQty };
@@ -457,13 +579,37 @@ export function PosPanel({
   }
 
   function switchUnit(index: number, nextUnit: string) {
+    const line = cart[index];
+    if (line) clearRateKey(line.id);
     setCart((current) => current.map((line, lineIndex) => {
       if (lineIndex !== index || line.unit === nextUnit) return line;
-      const pair = `${line.unit}:${nextUnit}`;
-      if (pair === 'kg:gram') return { ...line, unit: 'gram', qty: line.qty * 1000, price: line.price / 1000, purchase: line.purchase / 1000, stock: line.stock * 1000 };
-      if (pair === 'gram:kg') return { ...line, unit: 'kg', qty: line.qty / 1000, price: line.price * 1000, purchase: line.purchase * 1000, stock: line.stock / 1000 };
-      if (pair === 'liter:milliliter') return { ...line, unit: 'milliliter', qty: line.qty * 1000, price: line.price / 1000, purchase: line.purchase / 1000, stock: line.stock * 1000 };
-      if (pair === 'milliliter:liter') return { ...line, unit: 'liter', qty: line.qty / 1000, price: line.price * 1000, purchase: line.purchase * 1000, stock: line.stock / 1000 };
+      const primary = linePrimaryUnit(line);
+      const sec = lineSecondaryUnit(line);
+      const conv = lineConversion(line);
+      if (!sec || conv <= 1) return line;
+      const mode = resolvedRateMode(line);
+      const isMetric = isMetricUnitPair(primary, sec);
+
+      if (line.unit === primary && nextUnit === sec) {
+        const nextStock = isMetric ? line.stock * conv : Math.round(line.stock * conv);
+        const nextQty = isMetric
+          ? Math.min(nextStock, Number((line.qty * conv).toFixed(3)))
+          : Math.min(nextStock, 1);
+        const nextPrice = mode === 'custom'
+          ? (isMetric ? line.price / conv : Math.round((line.price / conv) * 100) / 100)
+          : (isMetric ? expectedRateForUnit(line, primary, mode) / conv : expectedRateForUnit(line, sec, mode));
+        return { ...line, unit: sec, qty: nextQty, price: nextPrice, purchase: line.purchase / conv, stock: nextStock };
+      }
+      if (line.unit === sec && nextUnit === primary) {
+        const nextStock = Number((line.stock / conv).toFixed(6));
+        const nextQty = isMetric
+          ? Math.min(nextStock, Math.max(0.001, Number((line.qty / conv).toFixed(3))))
+          : Math.min(nextStock, 1);
+        const nextPrice = mode === 'custom'
+          ? Math.round((line.price * conv) * 100) / 100
+          : expectedRateForUnit(line, primary, mode);
+        return { ...line, unit: primary, qty: nextQty, price: nextPrice, purchase: line.purchase * conv, stock: nextStock };
+      }
       return line;
     }));
   }
@@ -484,6 +630,11 @@ export function PosPanel({
       minimum_stock: '0',
       barcode: code,
       unit: 'piece',
+      secondary_unit: '',
+      unit_conversion: '12',
+      secondary_sale_price: '',
+      secondary_wholesale_price: '',
+      stock_entry_unit: 'primary',
       category_id: '',
       subcategory_id: '',
       new_category: '',
@@ -605,28 +756,90 @@ export function PosPanel({
     const resolvedBarcode = quickAdd.barcode.trim()
       || generateEan13Barcode(products.map((p) => p.barcode));
 
-    const { data, error } = await supabase
+    const hasSecondary = Boolean(quickAdd.secondary_unit && quickAdd.secondary_unit !== quickAdd.unit);
+    const conversion = hasSecondary ? Number(quickAdd.unit_conversion || 0) : 1;
+    if (hasSecondary && (!Number.isFinite(conversion) || conversion <= 1)) {
+      setBusy(false);
+      setQuickAddError(`Enter a conversion rate greater than 1 (e.g. 1 ${quickAdd.unit} = 12 ${quickAdd.secondary_unit}).`);
+      return;
+    }
+
+    const rawOpeningStock = Number(quickAdd.stock_quantity || 0);
+    const resolvedOpeningStock = hasSecondary && quickAdd.stock_entry_unit === 'secondary'
+      ? Number((rawOpeningStock / conversion).toFixed(6))
+      : rawOpeningStock;
+
+    const baseQuickPayload = {
+      shop_id: shop.shopId,
+      category_id: resolvedCategoryId,
+      name: quickAdd.name.trim(),
+      brand: quickAdd.brand.trim() || null,
+      barcode: resolvedBarcode,
+      sale_price: Number(quickAdd.sale_price),
+      wholesale_price: Number(quickAdd.wholesale_price || 0),
+      purchase_price: Number(quickAdd.purchase_price || 0),
+      stock_quantity: resolvedOpeningStock,
+      minimum_stock: Number(quickAdd.minimum_stock || 0),
+      unit: quickAdd.unit,
+      image_url: imageUrl,
+      expiry_date: quickAdd.expiry_date || null,
+    };
+
+    const dualQuickPayload = {
+      ...baseQuickPayload,
+      secondary_unit: hasSecondary ? quickAdd.secondary_unit : null,
+      unit_conversion: hasSecondary ? conversion : 1,
+      secondary_sale_price: hasSecondary && quickAdd.secondary_sale_price.trim()
+        ? Number(quickAdd.secondary_sale_price)
+        : null,
+    };
+
+    const fullQuickPayload = {
+      ...dualQuickPayload,
+      secondary_wholesale_price: hasSecondary && quickAdd.secondary_wholesale_price.trim()
+        ? Number(quickAdd.secondary_wholesale_price)
+        : null,
+    };
+
+    let { data, error } = await supabase
       .from('products')
-      .insert({
-        shop_id: shop.shopId,
-        category_id: resolvedCategoryId,
-        name: quickAdd.name.trim(),
-        brand: quickAdd.brand.trim() || null,
-        barcode: resolvedBarcode,
-        sale_price: Number(quickAdd.sale_price),
-        wholesale_price: Number(quickAdd.wholesale_price || 0),
-        purchase_price: Number(quickAdd.purchase_price || 0),
-        stock_quantity: Number(quickAdd.stock_quantity || 0),
-        minimum_stock: Number(quickAdd.minimum_stock || 0),
-        unit: quickAdd.unit,
-        image_url: imageUrl,
-        expiry_date: quickAdd.expiry_date || null,
-      })
-      .select('id,name,brand,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date')
+      .insert(fullQuickPayload)
+      .select('id,name,brand,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,secondary_unit,unit_conversion,secondary_sale_price,secondary_wholesale_price,category_id,image_url,expiry_date')
       .single();
+
+    if (error && error.message.toLowerCase().includes('secondary_wholesale_price')) {
+      if (hasSecondary && quickAdd.secondary_wholesale_price.trim()) {
+        setBusy(false);
+        setQuickAddError('Run supabase/migrations/018_secondary_wholesale.sql in Supabase SQL Editor first to save secondary wholesale prices.');
+        return;
+      }
+      const pre018 = await supabase
+        .from('products')
+        .insert(dualQuickPayload)
+        .select('id,name,brand,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,secondary_unit,unit_conversion,secondary_sale_price,category_id,image_url,expiry_date')
+        .single();
+      data = pre018.data as typeof data;
+      error = pre018.error;
+    }
+
+    if (error && error.message.toLowerCase().includes('secondary_unit')) {
+      if (hasSecondary) {
+        setBusy(false);
+        setQuickAddError('Run supabase/migrations/017_dual_units.sql in Supabase SQL Editor first to save secondary units.');
+        return;
+      }
+      const legacy = await supabase
+        .from('products')
+        .insert(baseQuickPayload)
+        .select('id,name,brand,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date')
+        .single();
+      data = legacy.data as typeof data;
+      error = legacy.error;
+    }
+
     setBusy(false);
-    if (error) {
-      setQuickAddError(friendlyDbError(error.message));
+    if (error || !data) {
+      setQuickAddError(friendlyDbError(error?.message ?? 'Could not save product.'));
       return;
     }
     const created: Product = {
@@ -640,6 +853,14 @@ export function PosPanel({
       stock_quantity: Number(data.stock_quantity),
       minimum_stock: Number(data.minimum_stock),
       unit: data.unit,
+      secondary_unit: (data as { secondary_unit?: string | null }).secondary_unit ?? null,
+      unit_conversion: Number((data as { unit_conversion?: number | null }).unit_conversion ?? 1),
+      secondary_sale_price: (data as { secondary_sale_price?: number | null }).secondary_sale_price != null
+        ? Number((data as { secondary_sale_price?: number | null }).secondary_sale_price)
+        : null,
+      secondary_wholesale_price: (data as { secondary_wholesale_price?: number | null }).secondary_wholesale_price != null
+        ? Number((data as { secondary_wholesale_price?: number | null }).secondary_wholesale_price)
+        : null,
       category_id: data.category_id,
       category_name: resolvedCategoryName,
       parent_category_name: mainCategoryName,
@@ -688,15 +909,63 @@ export function PosPanel({
   async function resumeHeldBill(bill: HeldBill) {
     setAmountInputs({});
     setRateInputs({});
-    setCart(bill.items);
+    const today = localIsoDate();
+    const skipped: string[] = [];
+    const refreshedLines: CartLine[] = [];
+
+    for (const item of bill.items) {
+      const live = products.find((p) => p.id === item.id);
+      if (!live || live.stock_quantity <= 0) {
+        skipped.push(`${item.name} (out of stock)`);
+        continue;
+      }
+      if (live.expiry_date && live.expiry_date < today) {
+        skipped.push(`${item.name} (expired)`);
+        continue;
+      }
+      const baseCart = toCartProduct(live);
+      const prim = baseCart.primary_unit ?? live.unit;
+      const sec = baseCart.secondary_unit ?? null;
+      const conv = baseCart.unit_conversion && baseCart.unit_conversion > 1 ? baseCart.unit_conversion : 1;
+      const useSec = Boolean(sec && item.unit === sec);
+      const unit = useSec ? sec! : prim;
+      const isMetric = isMetricUnitPair(prim, sec);
+      const maxStock = useSec ? (isMetric ? live.stock_quantity * conv : Math.round(live.stock_quantity * conv)) : live.stock_quantity;
+      const qty = Math.min(maxStock, Math.max(isMetric ? 0.001 : 1, item.qty));
+      const mode = item.rate_mode ?? 'retail';
+      const candidate: CartLine = {
+        ...baseCart,
+        unit,
+        qty,
+        stock: maxStock,
+        purchase: useSec ? live.purchase_price / conv : live.purchase_price,
+        rate_mode: mode,
+        price: item.price,
+      };
+      const resolvedPrice = mode === 'custom'
+        ? item.price
+        : (isMetric && useSec ? expectedRateForUnit(candidate, prim, mode) / conv : expectedRateForUnit(candidate, unit, mode));
+      refreshedLines.push({ ...candidate, price: resolvedPrice });
+    }
+
+    setCart(refreshedLines);
     setCustomerId(bill.customer_id ?? '');
-    if (bill.discount > 0) {
+    if (bill.note && bill.note.startsWith('percent:')) {
+      setDiscountType('percent');
+      setDiscountInput(bill.note.slice('percent:'.length));
+    } else if (bill.note && bill.note.startsWith('flat:')) {
+      setDiscountType('flat');
+      setDiscountInput(bill.note.slice('flat:'.length));
+    } else if (bill.discount > 0) {
       setDiscountType('flat');
       setDiscountInput(String(bill.discount));
     } else {
       setDiscountInput('');
     }
     setShowHeld(false);
+    if (skipped.length) {
+      setMessage(`Skipped unavailable held items: ${skipped.join(', ')}`);
+    }
     if (supabase) {
       await supabase.from('held_bills').delete().eq('id', bill.id);
       await onHeldChanged();
@@ -794,10 +1063,28 @@ export function PosPanel({
       };
     });
 
+    const buildRpcItems = () => cart.map((line, idx) => {
+      const primaryUnitPrice = isOnSecondaryUnit(line)
+        ? Math.round(line.price * (isMetricFractionUnit(line) ? 1000 : lineConversion(line)) * 100) / 100
+        : Math.round(receiptRate(line).price * 100) / 100;
+      const includeDisplay = !isMetricFractionUnit(line);
+      return {
+        product_id: line.id,
+        quantity: storedQuantity(line),
+        unit_price: primaryUnitPrice,
+        ...(includeDisplay ? {
+          display_qty: line.qty,
+          display_unit: itemsSnapshot[idx].unit,
+          display_unit_price: Math.round(line.price * 100) / 100,
+        } : {}),
+      };
+    });
+
     const saveAsOfflineSale = async () => {
       const localId = crypto.randomUUID();
       const receiptNumber = getNextOfflineReceiptNumber(shop.userId, shop.shopId);
       const createdAt = new Date().toISOString();
+      const rpcItems = buildRpcItems();
       enqueueOfflineSale({
         localId,
         shopId: shop.shopId,
@@ -808,9 +1095,12 @@ export function PosPanel({
           product_name: line.name,
           quantity: storedQuantity(line),
           display_qty: line.qty,
+          display_unit: itemsSnapshot[idx].unit,
+          display_unit_price: itemsSnapshot[idx].unitPrice,
+          is_metric_fraction: isMetricFractionUnit(line),
           unit: itemsSnapshot[idx].unit,
           rate_unit: itemsSnapshot[idx].rateUnit,
-          unit_price: itemsSnapshot[idx].unitPrice,
+          unit_price: rpcItems[idx].unit_price,
           purchase_price: line.purchase,
           line_total: itemsSnapshot[idx].lineTotal,
         })),
@@ -826,7 +1116,7 @@ export function PosPanel({
         subtotal: totals.subtotal,
         total: totals.total,
         profit: totals.profit,
-        itemCount: totals.itemCount,
+        itemCount: cart.reduce((sum, line) => sum + storedQuantity(line), 0),
       });
 
       const offlineSale: Sale = {
@@ -883,11 +1173,7 @@ export function PosPanel({
       setMessage('');
       const editParams = {
         p_sale_id: editingSale.id,
-        p_items: cart.map((line) => ({
-          product_id: line.id,
-          quantity: storedQuantity(line),
-          unit_price: Math.round(receiptRate(line).price * 100) / 100,
-        })),
+        p_items: buildRpcItems(),
         p_payment_method: method,
         p_discount: totals.discount,
         p_tax: totals.tax,
@@ -929,10 +1215,13 @@ export function PosPanel({
       setShowCustomerBox(false);
       setMethod('Cash');
 
+      const updatedItems = await loadSaleItems(updatedSale.id).catch(() => []);
+      const receiptItems = updatedItems.length ? toReceiptItems(updatedItems, products) : itemsSnapshot;
+
       const payload: ReceiptPayload = {
         shop,
         sale: updatedSale,
-        items: itemsSnapshot,
+        items: receiptItems,
         customerName: resolvedCustomerName,
         customerPhone: resolvedCustomerPhone,
         cashGiven: checkoutCash.cashGiven || undefined,
@@ -954,11 +1243,7 @@ export function PosPanel({
     setBusy(true);
     setMessage('');
     const saleParams = {
-      p_items: cart.map((line) => ({
-        product_id: line.id,
-        quantity: storedQuantity(line),
-        unit_price: Math.round(receiptRate(line).price * 100) / 100,
-      })),
+      p_items: buildRpcItems(),
       p_payment_method: method,
       p_discount: totals.discount,
       p_tax: totals.tax,
@@ -1174,26 +1459,34 @@ export function PosPanel({
                   <b>{product.name}</b>
                   <small>
                     {product.brand ? `${product.brand} · ` : ''}
-                    Sell: {money(product.sale_price, currency)}
+                    Sell: {money(product.sale_price, currency)}/{shortUnitLabel(product.unit)}
+                    {product.secondary_unit && (product.unit_conversion ?? 1) > 1
+                      ? ` (1=${product.unit_conversion} ${shortUnitLabel(product.secondary_unit)})`
+                      : ''}
                     {product.wholesale_price > 0 ? ` · WS: ${money(product.wholesale_price, currency)}` : ''}
-                    {` · ${product.stock_quantity} ${product.unit}`}
+                    {` · ${formatDualStock(product.stock_quantity, product.unit, product.secondary_unit, product.unit_conversion)}`}
                     {product.barcode ? ` · ${product.barcode}` : ''}
                   </small>
                 </div>
                 <div className="pos-prod-actions">
-                  {product.wholesale_price > 0 && (
-                    <button
-                      type="button"
-                      className="pos-ws-add"
-                      title={`Add at wholesale rate (${money(product.wholesale_price, currency)})`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        add(product, 'wholesale');
-                      }}
-                    >
-                      WS {money(product.wholesale_price, currency)}
-                    </button>
-                  )}
+                  {(product.wholesale_price > 0 || (product.secondary_wholesale_price ?? 0) > 0) && (() => {
+                    const wsDisplay = product.wholesale_price > 0
+                      ? product.wholesale_price
+                      : Math.round(Number(product.secondary_wholesale_price) * Number(product.unit_conversion ?? 1) * 100) / 100;
+                    return (
+                      <button
+                        type="button"
+                        className="pos-ws-add"
+                        title={`Add at wholesale rate (${money(wsDisplay, currency)})`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          add(product, 'wholesale');
+                        }}
+                      >
+                        WS {money(wsDisplay, currency)}
+                      </button>
+                    );
+                  })()}
                   <span className="round-plus-btn pos-add-pill"><Plus size={16} /></span>
                 </div>
               </div>
@@ -1252,8 +1545,11 @@ export function PosPanel({
         <div className="cart-items">
           {cart.map((line, index) => {
             const mode = resolvedRateMode(line);
-            const hasWholesale = Number(line.wholesale_price ?? 0) > 0;
+            const hasWholesale = Number(line.wholesale_price ?? 0) > 0 || Number(line.secondary_wholesale_price ?? 0) > 0;
             const currentBaseRate = baseRateValue(line);
+            const secUnit = lineSecondaryUnit(line);
+            const primUnit = linePrimaryUnit(line);
+            const showAmountBox = isMetricFractionUnit(line) || (primUnit === 'kg' && line.unit === 'kg') || (primUnit === 'liter' && line.unit === 'liter');
             return (
             <div className="cart-line" key={line.id}>
               <span className={`product-art mini ${line.tone}`}>{line.name.slice(0, 1)}</span>
@@ -1261,11 +1557,16 @@ export function PosPanel({
               <div className="line-controls">
                 <div className="quantity">
                   <button type="button" onClick={() => changeQty(index, -1)}><Minus size={13} /></button>
-                  <input aria-label={`${line.name} quantity`} type="number" min="0.001" step={['kg','gram','liter','milliliter'].includes(line.unit) ? '0.001' : '1'} value={line.qty === 0 ? '' : line.qty} onChange={(e) => setQuantity(index, e.target.value)} onBlur={() => validateQuantity(index)} />
+                  <input aria-label={`${line.name} quantity`} type="number" min={['kg','gram','liter','milliliter'].includes(line.unit) ? '0.001' : '1'} step="any" value={line.qty === 0 ? '' : line.qty} onChange={(e) => setQuantity(index, e.target.value)} onBlur={() => validateQuantity(index)} />
                   <button type="button" onClick={() => changeQty(index, 1)}><Plus size={13} /></button>
                 </div>
-                {['kg','gram','liter','milliliter'].includes(line.unit) && <select className="cart-unit" aria-label={`${line.name} unit`} value={line.unit} onChange={(e) => switchUnit(index, e.target.value)}>{(line.unit === 'kg' || line.unit === 'gram') ? <><option value="kg">kg</option><option value="gram">g</option></> : <><option value="liter">L</option><option value="milliliter">ml</option></>}</select>}
-                {['kg','gram','liter','milliliter'].includes(line.unit) && <label className="amount-entry" title="Set quantity by rupees"><span>Rs</span><input aria-label={`${line.name} amount in rupees`} inputMode="decimal" placeholder="Amount" value={amountInputs[line.id] ?? ''} onChange={(e) => setAmountQuantity(index, e.target.value)} /></label>}
+                {secUnit && (
+                  <select className="cart-unit" aria-label={`${line.name} unit`} value={line.unit} onChange={(e) => switchUnit(index, e.target.value)}>
+                    <option value={primUnit}>{shortUnitLabel(primUnit)}</option>
+                    <option value={secUnit}>{shortUnitLabel(secUnit)}</option>
+                  </select>
+                )}
+                {showAmountBox && <label className="amount-entry" title="Set quantity by rupees"><span>Rs</span><input aria-label={`${line.name} amount in rupees`} inputMode="decimal" placeholder="Amount" value={amountInputs[line.id] ?? ''} onChange={(e) => setAmountQuantity(index, e.target.value)} /></label>}
               </div>
               <div className="line-rate-bar">
                 <div className="rate-mode-pills">
@@ -1653,16 +1954,140 @@ export function PosPanel({
                 </label>
               </div>
 
+              <div className="pos-class-box">
+                <div className="two-col">
+                  <label>Primary Unit
+                    <select
+                      value={quickAdd.unit}
+                      onChange={(e) => {
+                        const nextUnit = e.target.value;
+                        const nextSub = quickAdd.secondary_unit === nextUnit ? '' : quickAdd.secondary_unit;
+                        const autoMetric = (nextUnit === 'kg' && nextSub === 'gram') || (nextUnit === 'liter' && nextSub === 'milliliter');
+                        setQuickAdd({
+                          ...quickAdd,
+                          unit: nextUnit,
+                          secondary_unit: nextSub,
+                          unit_conversion: autoMetric ? '1000' : quickAdd.unit_conversion,
+                          stock_entry_unit: 'primary',
+                        });
+                      }}
+                    >
+                      {PRODUCT_UNITS.map((unit) => <option key={unit}>{unit}</option>)}
+                    </select>
+                  </label>
+                  <label>Secondary Unit <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small>
+                    <select
+                      value={quickAdd.secondary_unit}
+                      onChange={(e) => {
+                        const nextSub = e.target.value;
+                        const autoMetric = (quickAdd.unit === 'kg' && nextSub === 'gram') || (quickAdd.unit === 'liter' && nextSub === 'milliliter');
+                        setQuickAdd({
+                          ...quickAdd,
+                          secondary_unit: nextSub,
+                          unit_conversion: autoMetric ? '1000' : (quickAdd.unit_conversion === '1000' || !quickAdd.unit_conversion ? '12' : quickAdd.unit_conversion),
+                          stock_entry_unit: nextSub ? quickAdd.stock_entry_unit : 'primary',
+                        });
+                      }}
+                    >
+                      <option value="">None (Single unit)</option>
+                      {PRODUCT_UNITS.filter((u) => u !== quickAdd.unit).map((unit) => <option key={unit}>{unit}</option>)}
+                    </select>
+                  </label>
+                </div>
+
+                {quickAdd.secondary_unit && (
+                  <>
+                    <div className="pos-conv-formula">
+                      <span>1 {quickAdd.unit.toUpperCase()} =</span>
+                      <input
+                        type="number"
+                        min="1.0001"
+                        step="any"
+                        aria-label="Unit conversion rate"
+                        value={quickAdd.unit_conversion}
+                        onChange={(e) => setQuickAdd({ ...quickAdd, unit_conversion: e.target.value })}
+                      />
+                      <span>{quickAdd.secondary_unit.toUpperCase()}</span>
+                    </div>
+                    <div className="pos-conv-presets">
+                      {UNIT_CONVERSION_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className={`pos-conv-preset ${Number(quickAdd.unit_conversion) === preset ? 'active' : ''}`}
+                          onClick={() => setQuickAdd({ ...quickAdd, unit_conversion: String(preset) })}
+                        >
+                          1 = {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="two-col">
+                      <label>Secondary price (per {quickAdd.secondary_unit}, optional)
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder={
+                            Number(quickAdd.sale_price) > 0 && Number(quickAdd.unit_conversion) > 1
+                              ? `Auto: Rs. ${(Number(quickAdd.sale_price) / Number(quickAdd.unit_conversion)).toFixed(2)}`
+                              : `Optional price per ${quickAdd.secondary_unit}`
+                          }
+                          value={quickAdd.secondary_sale_price}
+                          onChange={(e) => setQuickAdd({ ...quickAdd, secondary_sale_price: e.target.value })}
+                        />
+                      </label>
+                      <label>Secondary wholesale (per {quickAdd.secondary_unit}, optional)
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder={
+                            Number(quickAdd.wholesale_price) > 0 && Number(quickAdd.unit_conversion) > 1
+                              ? `Auto: Rs. ${(Number(quickAdd.wholesale_price) / Number(quickAdd.unit_conversion)).toFixed(2)}`
+                              : `Optional WS per ${quickAdd.secondary_unit}`
+                          }
+                          value={quickAdd.secondary_wholesale_price}
+                          onChange={(e) => setQuickAdd({ ...quickAdd, secondary_wholesale_price: e.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
+              </div>
+
               <div className="two-col">
                 <label>Opening stock
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    step="0.001"
-                    value={quickAdd.stock_quantity}
-                    onChange={(e) => setQuickAdd({ ...quickAdd, stock_quantity: e.target.value })}
-                  />
+                  {quickAdd.secondary_unit ? (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        required
+                        type="number"
+                        min="0"
+                        step="0.001"
+                        style={{ flex: 1, minWidth: 0 }}
+                        value={quickAdd.stock_quantity}
+                        onChange={(e) => setQuickAdd({ ...quickAdd, stock_quantity: e.target.value })}
+                      />
+                      <select
+                        aria-label="Opening stock unit"
+                        style={{ width: 'auto', minWidth: 84 }}
+                        value={quickAdd.stock_entry_unit}
+                        onChange={(e) => setQuickAdd({ ...quickAdd, stock_entry_unit: e.target.value as 'primary' | 'secondary' })}
+                      >
+                        <option value="primary">{quickAdd.unit}</option>
+                        <option value="secondary">{quickAdd.secondary_unit}</option>
+                      </select>
+                    </div>
+                  ) : (
+                    <input
+                      required
+                      type="number"
+                      min="0"
+                      step="0.001"
+                      value={quickAdd.stock_quantity}
+                      onChange={(e) => setQuickAdd({ ...quickAdd, stock_quantity: e.target.value })}
+                    />
+                  )}
                 </label>
                 <label>Minimum stock
                   <input
@@ -1693,12 +2118,6 @@ export function PosPanel({
                     <Sparkles size={13} /> Auto
                   </button>
                 </div>
-              </label>
-
-              <label>Unit
-                <select value={quickAdd.unit} onChange={(e) => setQuickAdd({ ...quickAdd, unit: e.target.value })}>
-                  {PRODUCT_UNITS.map((unit) => <option key={unit}>{unit}</option>)}
-                </select>
               </label>
 
               <label>Product photo (optional)

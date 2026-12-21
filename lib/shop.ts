@@ -1,5 +1,5 @@
 import { supabase } from './supabase/client';
-import { categoryName, daysAgo, daysFromNow, productTone, startOfDay } from './format';
+import { categoryName, daysAgo, daysFromNow, localIsoDate, productTone, resolveDualUnit, startOfDay } from './format';
 import type { ReceiptPayload } from './printer';
 import { loadOfflineSalesAsSales, loadOfflineSnapshot, loadRememberedSaleCustomers, parseReceiptSeq } from './offline-queue';
 import { summarizeSalesWithReturns, type ReturnItemSummary } from './sales-summary';
@@ -155,13 +155,21 @@ export async function loadProducts(userId?: string): Promise<Product[]> {
     loadCategories(userId).catch(() => [] as Category[]),
     supabase
       .from('products')
-      .select('id,name,barcode,brand,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date,categories(name)')
+      .select('id,name,barcode,brand,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,secondary_unit,unit_conversion,secondary_sale_price,secondary_wholesale_price,category_id,image_url,expiry_date,categories(name)')
       .order('name'),
   ]);
 
   let rows = prodRes.data as (Product & { categories?: unknown; brand?: string | null })[] | null;
   let error = prodRes.error;
-  if (error && error.message.toLowerCase().includes('brand')) {
+  if (error && error.message.toLowerCase().includes('secondary_wholesale_price')) {
+    const pre018 = await supabase
+      .from('products')
+      .select('id,name,barcode,brand,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,secondary_unit,unit_conversion,secondary_sale_price,category_id,image_url,expiry_date,categories(name)')
+      .order('name');
+    rows = pre018.data as (Product & { categories?: unknown; brand?: string | null })[] | null;
+    error = pre018.error;
+  }
+  if (error && (error.message.toLowerCase().includes('secondary_unit') || error.message.toLowerCase().includes('brand'))) {
     const legacy = await supabase
       .from('products')
       .select('id,name,barcode,sale_price,wholesale_price,purchase_price,stock_quantity,minimum_stock,unit,category_id,image_url,expiry_date,categories(name)')
@@ -188,6 +196,10 @@ export async function loadProducts(userId?: string): Promise<Product[]> {
     stock_quantity: Number(row.stock_quantity),
     minimum_stock: Number(row.minimum_stock),
     unit: row.unit,
+    secondary_unit: row.secondary_unit ?? null,
+    unit_conversion: Number(row.unit_conversion ?? 1),
+    secondary_sale_price: row.secondary_sale_price != null ? Number(row.secondary_sale_price) : null,
+    secondary_wholesale_price: row.secondary_wholesale_price != null ? Number(row.secondary_wholesale_price) : null,
     category_id: row.category_id,
     category_name: categoryName(row.categories),
     image_url: row.image_url ?? null,
@@ -221,26 +233,33 @@ export async function loadBatches(): Promise<ProductBatch[]> {
   });
 }
 
-export async function loadStockMovements(limit = 1000): Promise<StockMovement[]> {
+export async function loadStockMovements(limit = 5000): Promise<StockMovement[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase
-    .from('stock_movements')
-    .select('id,product_id,quantity,reason,note,created_at,products(name)')
-    .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) return [];
-  return (data ?? []).map((row) => {
-    const item = row as StockMovement & { products?: unknown };
-    return {
-      id: item.id,
-      product_id: item.product_id,
-      product_name: categoryName(item.products) ?? 'Product',
-      quantity: Number(item.quantity),
-      reason: item.reason,
-      note: item.note,
-      created_at: item.created_at,
-    };
-  });
+  const pageSize = 1000;
+  const rows: StockMovement[] = [];
+  for (let from = 0; from < limit; from += pageSize) {
+    const to = Math.min(limit - 1, from + pageSize - 1);
+    const { data, error } = await supabase
+      .from('stock_movements')
+      .select('id,product_id,quantity,reason,note,created_at,products(name)')
+      .order('created_at', { ascending: false })
+      .range(from, to);
+    if (error || !data?.length) break;
+    for (const row of data) {
+      const item = row as StockMovement & { products?: unknown };
+      rows.push({
+        id: item.id,
+        product_id: item.product_id,
+        product_name: categoryName(item.products) ?? 'Product',
+        quantity: Number(item.quantity),
+        reason: item.reason,
+        note: item.note,
+        created_at: item.created_at,
+      });
+    }
+    if (data.length < pageSize) break;
+  }
+  return rows;
 }
 
 export async function loadCustomers(userId?: string): Promise<Customer[]> {
@@ -323,28 +342,46 @@ export async function loadSales(fromIso?: string, toIso?: string, shopId?: strin
   });
 
   if (!supabase) return offlineSales;
-  const runSalesQuery = async (cols: string) => {
+  const pageSize = 1000;
+  const maxRows = 5000;
+  const runSalesPage = async (cols: string, from: number, to: number) => {
     let q = supabase!
       .from('sales')
       .select(cols)
       .order('created_at', { ascending: false });
     if (fromIso) q = q.gte('created_at', fromIso);
     if (toIso) q = q.lte('created_at', toIso);
-    return q.limit(500);
+    return q.range(from, to);
   };
-  let { data, error } = await runSalesQuery(
-    'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,customer_name,customer_phone,cash_given,change_due,credit_amount,paid_amount,returned_amount,status,created_at',
-  );
-  if (error && (error.message.toLowerCase().includes('cash_given') || error.message.toLowerCase().includes('customer_name'))) {
-    const legacy = await runSalesQuery(
-      'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at',
+  let useLegacyCols = false;
+  const rawRows: Record<string, unknown>[] = [];
+  for (let from = 0; from < maxRows; from += pageSize) {
+    const to = from + pageSize - 1;
+    let res = await runSalesPage(
+      useLegacyCols
+        ? 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at'
+        : 'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,customer_name,customer_phone,cash_given,change_due,credit_amount,paid_amount,returned_amount,status,created_at',
+      from,
+      to,
     );
-    data = legacy.data;
-    error = legacy.error;
+    if (!useLegacyCols && res.error && (res.error.message.toLowerCase().includes('cash_given') || res.error.message.toLowerCase().includes('customer_name'))) {
+      useLegacyCols = true;
+      res = await runSalesPage(
+        'id,receipt_number,subtotal,discount,tax,total,profit,item_count,payment_method,customer_id,credit_amount,paid_amount,returned_amount,status,created_at',
+        from,
+        to,
+      );
+    }
+    if (res.error) {
+      if (from === 0) return offlineSales;
+      break;
+    }
+    const batch = (res.data ?? []) as unknown as Record<string, unknown>[];
+    rawRows.push(...batch);
+    if (batch.length < pageSize) break;
   }
-  if (error) return offlineSales;
   const remembered = loadRememberedSaleCustomers(shopId);
-  const onlineSales = ((data ?? []) as unknown as Record<string, unknown>[]).map((s) => {
+  const onlineSales = rawRows.map((s) => {
     const id = String(s.id);
     const memo = remembered[id];
     return {
@@ -371,10 +408,18 @@ export async function loadSales(fromIso?: string, toIso?: string, shopId?: strin
 
 export async function loadSaleItems(saleId: string): Promise<SaleItem[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('sale_items')
-    .select('id,sale_id,product_id,product_name,quantity,unit_price,purchase_price,line_total')
+    .select('id,sale_id,product_id,product_name,quantity,unit_price,purchase_price,line_total,display_qty,display_unit,display_unit_price')
     .eq('sale_id', saleId);
+  if (error && error.message.toLowerCase().includes('display_qty')) {
+    const legacy = await supabase
+      .from('sale_items')
+      .select('id,sale_id,product_id,product_name,quantity,unit_price,purchase_price,line_total')
+      .eq('sale_id', saleId);
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
   if (error) return [];
   const items = (data ?? []) as SaleItem[];
   const { data: returns } = await supabase
@@ -392,6 +437,9 @@ export async function loadSaleItems(saleId: string): Promise<SaleItem[]> {
     purchase_price: Number(i.purchase_price),
     line_total: Number(i.line_total),
     returned_qty: returnedMap.get(i.id) ?? 0,
+    display_qty: i.display_qty != null ? Number(i.display_qty) : null,
+    display_unit: i.display_unit ?? null,
+    display_unit_price: i.display_unit_price != null ? Number(i.display_unit_price) : null,
   }));
 }
 
@@ -508,7 +556,7 @@ export async function loadDashboard(products: Product[], shopId?: string): Promi
     }
   }
 
-  const soonIso = daysFromNow(30).toISOString().slice(0, 10);
+  const soonIso = localIsoDate(daysFromNow(30));
   const { data: batchRows } = await supabase
     .from('product_batches')
     .select('id,product_id,batch_number,quantity,remaining_quantity,purchase_price,expiry_date,received_at,products(name)')
@@ -598,7 +646,25 @@ function dashboardFromSales(
   };
 }
 
-export const PRODUCT_UNITS = ['piece', 'pack', 'kg', 'gram', 'liter', 'milliliter'] as const;
+export const PRODUCT_UNITS = [
+  'piece',
+  'carton',
+  'box',
+  'pack',
+  'dozen',
+  'bag',
+  'bottle',
+  'can',
+  'strip',
+  'tin',
+  'roll',
+  'kg',
+  'gram',
+  'liter',
+  'milliliter',
+] as const;
+
+export const UNIT_CONVERSION_PRESETS = [6, 12, 24, 72, 96] as const;
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
@@ -637,23 +703,42 @@ export async function uploadProductImage(shopId: string, file: File): Promise<{ 
 }
 
 export function toReceiptItems(items: SaleItem[], products: Product[]): ReceiptPayload['items'] {
-  return items.map((i) => ({
-    name: i.product_name,
-    qty: i.quantity,
-    returnedQty: i.returned_qty ?? 0,
-    unit: products.find((p) => p.id === i.product_id)?.unit,
-    unitPrice: i.unit_price,
-    lineTotal: i.line_total,
-  }));
+  return items.map((i) => {
+    const product = products.find((p) => p.id === i.product_id);
+    const hasDisplay = Boolean(i.display_qty && i.display_unit && i.display_unit_price != null);
+    const qty = hasDisplay ? Number(i.display_qty) : i.quantity;
+    const unit = hasDisplay ? i.display_unit! : product?.unit;
+    const unitPrice = hasDisplay ? Number(i.display_unit_price) : i.unit_price;
+    const returnedPrimary = i.returned_qty ?? 0;
+    const dual = product ? resolveDualUnit(product) : null;
+    const returnedQty = hasDisplay && dual && unit === dual.secondaryUnit
+      ? Math.round(returnedPrimary * dual.conversion * 1000) / 1000
+      : returnedPrimary;
+    return {
+      name: i.product_name,
+      qty,
+      returnedQty,
+      unit,
+      unitPrice,
+      lineTotal: i.line_total,
+    };
+  });
 }
 
 export function toCartProduct(product: Product, rateMode: 'retail' | 'wholesale' = 'retail') {
   const wholesale = Number(product.wholesale_price ?? 0);
-  const useWholesale = rateMode === 'wholesale' && wholesale > 0;
+  const dual = resolveDualUnit(product);
+  const conv = dual?.conversion ?? 1;
+  const effectiveWholesale = wholesale > 0
+    ? wholesale
+    : (dual?.secondaryWholesalePrice != null && conv > 1
+      ? Math.round(dual.secondaryWholesalePrice * conv * 100) / 100
+      : 0);
+  const useWholesale = rateMode === 'wholesale' && effectiveWholesale > 0;
   return {
     id: product.id,
     name: product.name,
-    price: useWholesale ? wholesale : product.sale_price,
+    price: useWholesale ? effectiveWholesale : product.sale_price,
     purchase: product.purchase_price,
     wholesale_price: wholesale,
     retail_price: product.sale_price,
@@ -661,6 +746,11 @@ export function toCartProduct(product: Product, rateMode: 'retail' | 'wholesale'
     qty: 1,
     stock: product.stock_quantity,
     unit: product.unit,
+    primary_unit: product.unit,
+    secondary_unit: dual?.secondaryUnit ?? null,
+    unit_conversion: conv,
+    secondary_sale_price: dual?.secondarySalePrice ?? null,
+    secondary_wholesale_price: dual?.secondaryWholesalePrice ?? null,
     tone: productTone(product.name),
     image_url: product.image_url,
   };

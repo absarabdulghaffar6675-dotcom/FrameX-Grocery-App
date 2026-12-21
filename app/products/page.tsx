@@ -9,6 +9,7 @@ import styles from './products.module.css';
 
 export default function ProductsPage() {
   const [shopId, setShopId] = useState('');
+  const [currency, setCurrency] = useState('PKR');
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
@@ -20,6 +21,7 @@ export default function ProductsPage() {
     try {
       const shop = await requireShop();
       setShopId(shop.shopId);
+      setCurrency(shop.currency);
       const [nextProducts, nextCategories, nextMovements, nextCustomers, latestSeq] = await Promise.all([
         loadProducts(shop.userId),
         loadCategories(shop.userId),
@@ -96,8 +98,8 @@ export default function ProductsPage() {
       </div>
       {message && <p className={styles.message}>{message}</p>}
       {tab === 'Catalogue'
-        ? <ProductsPanel shopId={shopId} products={products} categories={categories} initialBarcode={initialBarcode} onChange={load} />
-        : <InventoryPanel products={products} movements={movements} onRestock={restock} />}
+        ? <ProductsPanel shopId={shopId} currency={currency} products={products} categories={categories} initialBarcode={initialBarcode} onChange={load} />
+        : <InventoryPanel products={products} movements={movements} currency={currency} onRestock={restock} />}
     </main>
   );
 }

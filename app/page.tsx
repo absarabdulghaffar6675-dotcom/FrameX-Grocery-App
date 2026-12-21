@@ -24,6 +24,7 @@ import { SettingsPanel } from '../components/settings-panel';
 import { initials, productTone } from '../lib/format';
 import {
   applyQueuedStockDeductions,
+  clearAppCaches,
   clearOfflineSnapshot,
   clearShopLocalStorage,
   loadQueuedSales,
@@ -90,6 +91,7 @@ export default function Home() {
   const [online, setOnline] = useState(true);
   const [queuedCount, setQueuedCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
+  const [failedSyncs, setFailedSyncs] = useState<{ localId: string; receiptNumber: string; error: string }[]>([]);
   const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null);
   const [message, setMessage] = useState('');
   const [greeting, setGreeting] = useState('Welcome');
@@ -142,12 +144,18 @@ export default function Home() {
     }
     setSyncing(true);
     let synced = 0;
+    const nextFailed: { localId: string; receiptNumber: string; error: string }[] = [];
     for (const item of queue) {
       const syncParams = {
         p_items: item.items.map((line) => ({
           product_id: line.product_id,
           quantity: line.quantity,
           unit_price: line.unit_price,
+          ...(!line.is_metric_fraction && line.display_qty != null ? {
+            display_qty: line.display_qty,
+            display_unit: line.display_unit ?? line.unit,
+            display_unit_price: line.display_unit_price ?? line.unit_price,
+          } : {}),
         })),
         p_payment_method: item.paymentMethod,
         p_discount: item.discount,
@@ -177,11 +185,11 @@ export default function Home() {
         removeQueuedSale(shop.shopId, item.localId);
         synced += 1;
       } else {
-        setMessage(`Offline sync stopped on ${item.receiptNumber}: ${error.message}`);
-        break;
+        nextFailed.push({ localId: item.localId, receiptNumber: item.receiptNumber, error: error.message });
       }
     }
     setSyncing(false);
+    setFailedSyncs(nextFailed);
     setQueuedCount(loadQueuedSales(shop.shopId).length);
     if (synced > 0) {
       await refresh();
@@ -213,10 +221,10 @@ export default function Home() {
   }, [refresh]);
 
   useEffect(() => {
-    if (online && shop?.shopId && queuedCount > 0) {
+    if (online && shop?.shopId && queuedCount > 0 && failedSyncs.length === 0) {
       syncOfflineSales();
     }
-  }, [online, shop?.shopId, queuedCount, syncOfflineSales]);
+  }, [online, shop?.shopId, queuedCount, failedSyncs.length, syncOfflineSales]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -278,22 +286,45 @@ export default function Home() {
       const current = products.find((product) => product.id === item.product_id);
       if (!current) return [];
       const wholesale = Number(current.wholesale_price ?? 0);
-      const rateMode = Math.abs(item.unit_price - current.sale_price) < 0.005
+      const conv = current.unit_conversion && current.unit_conversion > 1 ? Number(current.unit_conversion) : 1;
+      const useDisplay = Boolean(item.display_qty && item.display_unit && item.display_unit_price != null);
+      const lineUnit = useDisplay ? item.display_unit! : current.unit;
+      const isSecondary = Boolean(current.secondary_unit && lineUnit === current.secondary_unit && conv > 1);
+      const linePrice = useDisplay ? Number(item.display_unit_price) : item.unit_price;
+      const lineQty = useDisplay ? Number(item.display_qty) : item.quantity;
+      const lineStockPrimary = current.stock_quantity + item.quantity;
+      const lineStock = isSecondary ? Math.round(lineStockPrimary * conv) : lineStockPrimary;
+      const expectedSecRetail = current.secondary_sale_price && current.secondary_sale_price > 0
+        ? current.secondary_sale_price
+        : Math.round((current.sale_price / conv) * 100) / 100;
+      const expectedRetail = isSecondary ? expectedSecRetail : current.sale_price;
+      const expectedSecWs = current.secondary_wholesale_price && current.secondary_wholesale_price > 0
+        ? current.secondary_wholesale_price
+        : wholesale > 0
+          ? Math.round((wholesale / conv) * 100) / 100
+          : 0;
+      const expectedWs = isSecondary ? expectedSecWs : wholesale;
+      const rateMode = Math.abs(linePrice - expectedRetail) < 0.01
         ? 'retail' as const
-        : wholesale > 0 && Math.abs(item.unit_price - wholesale) < 0.005
+        : expectedWs > 0 && Math.abs(linePrice - expectedWs) < 0.01
           ? 'wholesale' as const
           : 'custom' as const;
       return [{
         id: current.id,
         name: current.name,
-        price: item.unit_price,
-        purchase: current.purchase_price,
+        price: linePrice,
+        purchase: isSecondary ? current.purchase_price / conv : current.purchase_price,
         wholesale_price: wholesale,
         retail_price: current.sale_price,
         rate_mode: rateMode,
-        qty: item.quantity,
-        stock: current.stock_quantity + item.quantity,
-        unit: current.unit,
+        qty: lineQty,
+        stock: lineStock,
+        unit: lineUnit,
+        primary_unit: current.unit,
+        secondary_unit: current.secondary_unit ?? null,
+        unit_conversion: conv,
+        secondary_sale_price: current.secondary_sale_price ?? null,
+        secondary_wholesale_price: current.secondary_wholesale_price ?? null,
         tone: productTone(current.name),
         image_url: current.image_url,
       }];
@@ -320,6 +351,11 @@ export default function Home() {
           wholesale_price: current.wholesale_price ?? 0, retail_price: current.sale_price,
           rate_mode: (current.wholesale_price > 0 && Math.abs((item.unit_price ?? current.sale_price) - current.wholesale_price) < 0.005 ? 'wholesale' : Math.abs((item.unit_price ?? current.sale_price) - current.sale_price) < 0.005 ? 'retail' : 'custom') as 'retail' | 'wholesale' | 'custom',
           qty: Math.min(item.quantity, current.stock_quantity), stock: current.stock_quantity, unit: current.unit,
+          primary_unit: current.unit,
+          secondary_unit: current.secondary_unit ?? null,
+          unit_conversion: current.unit_conversion ?? 1,
+          secondary_sale_price: current.secondary_sale_price ?? null,
+          secondary_wholesale_price: current.secondary_wholesale_price ?? null,
           tone: productTone(current.name), image_url: current.image_url,
         }];
       });
@@ -329,9 +365,9 @@ export default function Home() {
         sale,
         items: sale.items.map((i) => ({
           name: i.product_name,
-          qty: i.quantity,
-          unit: products.find((product) => product.id === i.product_id)?.unit,
-          unitPrice: i.unit_price,
+          qty: i.display_qty ?? i.quantity,
+          unit: i.display_unit ?? products.find((product) => product.id === i.product_id)?.unit,
+          unitPrice: i.display_unit_price ?? i.unit_price,
           lineTotal: i.line_total,
         })),
         customerName: sale.customerName ?? customer?.name ?? null,
@@ -353,6 +389,11 @@ export default function Home() {
         wholesale_price: current.wholesale_price ?? 0, retail_price: current.sale_price,
         rate_mode: (current.wholesale_price > 0 && Math.abs((item.unit_price ?? current.sale_price) - current.wholesale_price) < 0.005 ? 'wholesale' : Math.abs((item.unit_price ?? current.sale_price) - current.sale_price) < 0.005 ? 'retail' : 'custom') as 'retail' | 'wholesale' | 'custom',
         qty: Math.min(remainingQty, current.stock_quantity), stock: current.stock_quantity, unit: current.unit,
+        primary_unit: current.unit,
+        secondary_unit: current.secondary_unit ?? null,
+        unit_conversion: current.unit_conversion ?? 1,
+        secondary_sale_price: current.secondary_sale_price ?? null,
+        secondary_wholesale_price: current.secondary_wholesale_price ?? null,
         tone: productTone(current.name), image_url: current.image_url,
       }];
     });
@@ -372,6 +413,7 @@ export default function Home() {
     clearOfflineSnapshot(shop?.userId);
     clearShopLocalStorage(shop?.shopId, queuedCount === 0);
     sessionStorage.removeItem('framex_google_signup');
+    await clearAppCaches();
     await supabase?.auth.signOut();
     location.href = '/login';
   }
@@ -451,6 +493,31 @@ export default function Home() {
         </header>}
 
         {message && <p className="pos-message">{message}</p>}
+        {failedSyncs.length > 0 && shop && (
+          <div className="pos-message" style={{ display: 'grid', gap: 6 }}>
+            <b>Some offline bills need attention:</b>
+            {failedSyncs.map((f) => (
+              <div key={f.localId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span>#{f.receiptNumber}: {f.error}</span>
+                <span style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" className="mini-btn" disabled={!online || syncing} onClick={syncOfflineSales}>Retry</button>
+                  <button
+                    type="button"
+                    className="mini-btn warn"
+                    onClick={() => {
+                      removeQueuedSale(shop.shopId, f.localId);
+                      setFailedSyncs((prev) => prev.filter((x) => x.localId !== f.localId));
+                      setQueuedCount(loadQueuedSales(shop.shopId).length);
+                      refresh();
+                    }}
+                  >
+                    Discard
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {tab === 'Dashboard' && (
           <div className="screen-title">
@@ -498,11 +565,11 @@ export default function Home() {
         )}
 
         {tab === 'Products' && shop && (
-          <ProductsPanel key={shop.shopId} shopId={shop.shopId} products={products} categories={categories} onChange={refresh} />
+          <ProductsPanel key={shop.shopId} shopId={shop.shopId} currency={shop.currency} products={products} categories={categories} onChange={refresh} />
         )}
 
         {tab === 'Inventory' && (
-          <InventoryPanel products={products} movements={movements} onRestock={restock} />
+          <InventoryPanel products={products} movements={movements} currency={shop?.currency} onRestock={restock} />
         )}
 
         {tab === 'Customers' && shop && (

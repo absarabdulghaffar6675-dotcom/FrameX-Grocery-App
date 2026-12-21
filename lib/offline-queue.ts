@@ -92,6 +92,16 @@ export function clearShopLocalStorage(shopId?: string, clearQueue = false) {
   }
 }
 
+export async function clearAppCaches() {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const keys = await window.caches.keys();
+    await Promise.all(keys.map((key) => window.caches.delete(key)));
+  } catch {
+    // Ignore Cache Storage errors
+  }
+}
+
 export function parseReceiptSeq(receiptNumber?: string | null): number {
   if (!receiptNumber) return 0;
   const digits = receiptNumber.replace(/\D/g, '');
@@ -186,7 +196,7 @@ export function removeQueuedSale(shopId: string, localId: string): QueuedSale[] 
 }
 
 export function queuedSaleToSale(q: QueuedSale): Sale {
-  const itemCount = q.itemCount ?? q.items.reduce((sum, i) => sum + Number(i.display_qty ?? i.quantity), 0);
+  const itemCount = q.items.reduce((sum, i) => sum + Number(i.quantity), 0);
   return {
     id: q.localId,
     receipt_number: q.receiptNumber,
@@ -213,10 +223,13 @@ export function queuedSaleToSale(q: QueuedSale): Sale {
       sale_id: q.localId,
       product_id: item.product_id,
       product_name: item.product_name,
-      quantity: item.display_qty ?? item.quantity,
+      quantity: item.quantity,
+      display_qty: item.display_qty ?? item.quantity,
+      display_unit: item.display_unit ?? item.unit ?? null,
+      display_unit_price: item.display_unit_price ?? item.unit_price,
       unit_price: item.unit_price,
       purchase_price: item.purchase_price,
-      line_total: item.line_total ?? Math.round(item.unit_price * (item.display_qty ?? item.quantity) * 100) / 100,
+      line_total: item.line_total ?? Math.round((item.display_unit_price ?? item.unit_price) * (item.display_qty ?? item.quantity) * 100) / 100,
     })),
   };
 }

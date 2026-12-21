@@ -11,6 +11,10 @@ export type Product = {
   stock_quantity: number;
   minimum_stock: number;
   unit: string;
+  secondary_unit?: string | null;
+  unit_conversion?: number | null;
+  secondary_sale_price?: number | null;
+  secondary_wholesale_price?: number | null;
   category_id: string | null;
   category_name: string | null;
   parent_category_name?: string | null;
@@ -52,6 +56,11 @@ export type CartLine = {
   qty: number;
   stock: number;
   unit: string;
+  primary_unit?: string;
+  secondary_unit?: string | null;
+  unit_conversion?: number;
+  secondary_sale_price?: number | null;
+  secondary_wholesale_price?: number | null;
   tone: string;
   image_url?: string | null;
 };
@@ -96,6 +105,9 @@ export type SaleItem = {
   purchase_price: number;
   line_total: number;
   returned_qty?: number;
+  display_qty?: number | null;
+  display_unit?: string | null;
+  display_unit_price?: number | null;
 };
 
 export type Sale = {
@@ -172,6 +184,9 @@ export type QueuedSaleItem = {
   product_name: string;
   quantity: number;
   display_qty?: number;
+  display_unit?: string;
+  display_unit_price?: number;
+  is_metric_fraction?: boolean;
   unit?: string;
   rate_unit?: string;
   unit_price: number;

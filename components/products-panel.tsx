@@ -4,7 +4,8 @@ import { Camera, Sparkles } from 'lucide-react';
 import { BarcodeScannerModal } from './barcode-scanner-modal';
 import { BarcodeLabelModal } from './barcode-label-modal';
 import { generateEan13Barcode } from '../lib/barcode';
-import { PRODUCT_UNITS, friendlyDbError, uploadProductImage } from '../lib/shop';
+import { daysFromNow, formatDualStock, localIsoDate, money, shortUnitLabel } from '../lib/format';
+import { PRODUCT_UNITS, UNIT_CONVERSION_PRESETS, friendlyDbError, uploadProductImage } from '../lib/shop';
 import { supabase } from '../lib/supabase/client';
 import type { Category, Product, StockMovement } from '../lib/types';
 import styles from '../app/products/products.module.css';
@@ -19,6 +20,11 @@ const blank = {
   stock_quantity: '0',
   minimum_stock: '0',
   unit: 'piece',
+  secondary_unit: '',
+  unit_conversion: '12',
+  secondary_sale_price: '',
+  secondary_wholesale_price: '',
+  stock_entry_unit: 'primary' as 'primary' | 'secondary',
   category_id: '',
   subcategory_id: '',
   image_url: '',
@@ -29,12 +35,14 @@ const units = PRODUCT_UNITS;
 
 export function ProductsPanel({
   shopId,
+  currency = 'PKR',
   products,
   categories,
   initialBarcode,
   onChange,
 }: {
   shopId: string;
+  currency?: string;
   products: Product[];
   categories: Category[];
   initialBarcode?: string;
@@ -57,6 +65,7 @@ export function ProductsPanel({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [restockId, setRestockId] = useState<string | null>(null);
   const [restockQty, setRestockQty] = useState('1');
+  const [quickRestockUnit, setQuickRestockUnit] = useState<'primary' | 'secondary'>('primary');
   const editorRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -116,8 +125,8 @@ export function ProductsPanel({
       setSelectedIds((prev) => Array.from(new Set([...prev, ...visible.map((p) => p.id)])));
     }
   }
-  const today = new Date().toISOString().slice(0, 10);
-  const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const today = localIsoDate();
+  const soon = localIsoDate(daysFromNow(30));
 
   function startEdit(product: Product) {
     const matchedCat = product.category_id ? categoryById.get(product.category_id) : undefined;
@@ -136,6 +145,11 @@ export function ProductsPanel({
       stock_quantity: String(product.stock_quantity),
       minimum_stock: String(product.minimum_stock),
       unit: product.unit,
+      secondary_unit: product.secondary_unit ?? '',
+      unit_conversion: product.unit_conversion && product.unit_conversion > 1 ? String(product.unit_conversion) : '12',
+      secondary_sale_price: product.secondary_sale_price != null && product.secondary_sale_price > 0 ? String(product.secondary_sale_price) : '',
+      secondary_wholesale_price: product.secondary_wholesale_price != null && product.secondary_wholesale_price > 0 ? String(product.secondary_wholesale_price) : '',
+      stock_entry_unit: 'primary',
       category_id: parentId,
       subcategory_id: subId,
       image_url: product.image_url ?? '',
@@ -235,7 +249,20 @@ export function ProductsPanel({
     const resolvedBarcode = trimmedBarcode
       || (!editingId ? generateEan13Barcode(products.map((p) => p.barcode)) : null);
 
-    const payload = {
+    const hasSecondary = Boolean(form.secondary_unit && form.secondary_unit !== form.unit);
+    const conversion = hasSecondary ? Number(form.unit_conversion || 0) : 1;
+    if (hasSecondary && (!Number.isFinite(conversion) || conversion <= 1)) {
+      setBusy(false);
+      setMessage(`Enter a conversion rate greater than 1 (e.g. 1 ${form.unit} = 12 ${form.secondary_unit}).`);
+      return;
+    }
+
+    const rawOpeningStock = Number(form.stock_quantity || 0);
+    const resolvedOpeningStock = !editingId && hasSecondary && form.stock_entry_unit === 'secondary'
+      ? Number((rawOpeningStock / conversion).toFixed(6))
+      : rawOpeningStock;
+
+    const basePayload = {
       shop_id: shopId,
       category_id: form.subcategory_id || form.category_id || null,
       name: form.name.trim(),
@@ -248,13 +275,53 @@ export function ProductsPanel({
       unit: form.unit,
       image_url: imageUrl,
       expiry_date: form.expiry_date || null,
-      ...(editingId ? {} : { stock_quantity: Number(form.stock_quantity) }),
+      ...(editingId ? {} : { stock_quantity: resolvedOpeningStock }),
     };
 
-    const queryBuilder = editingId
-      ? supabase.from('products').update(payload).eq('id', editingId)
-      : supabase.from('products').insert(payload);
-    const { error } = await queryBuilder;
+    const dualPayload = {
+      ...basePayload,
+      secondary_unit: hasSecondary ? form.secondary_unit : null,
+      unit_conversion: hasSecondary ? conversion : 1,
+      secondary_sale_price: hasSecondary && form.secondary_sale_price.trim()
+        ? Number(form.secondary_sale_price)
+        : null,
+    };
+
+    const fullPayload = {
+      ...dualPayload,
+      secondary_wholesale_price: hasSecondary && form.secondary_wholesale_price.trim()
+        ? Number(form.secondary_wholesale_price)
+        : null,
+    };
+
+    let { error } = editingId
+      ? await supabase.from('products').update(fullPayload).eq('id', editingId)
+      : await supabase.from('products').insert(fullPayload);
+
+    if (error && error.message.toLowerCase().includes('secondary_wholesale_price')) {
+      if (hasSecondary && form.secondary_wholesale_price.trim()) {
+        setBusy(false);
+        setMessage('Run supabase/migrations/018_secondary_wholesale.sql in Supabase SQL Editor first to save secondary wholesale prices.');
+        return;
+      }
+      const pre018 = editingId
+        ? await supabase.from('products').update(dualPayload).eq('id', editingId)
+        : await supabase.from('products').insert(dualPayload);
+      error = pre018.error;
+    }
+
+    if (error && error.message.toLowerCase().includes('secondary_unit')) {
+      if (hasSecondary) {
+        setBusy(false);
+        setMessage('Run supabase/migrations/017_dual_units.sql in Supabase SQL Editor first to save secondary units.');
+        return;
+      }
+      const legacy = editingId
+        ? await supabase.from('products').update(basePayload).eq('id', editingId)
+        : await supabase.from('products').insert(basePayload);
+      error = legacy.error;
+    }
+
     setBusy(false);
     if (error) {
       setMessage(friendlyDbError(error.message));
@@ -270,12 +337,14 @@ export function ProductsPanel({
   }
 
   async function addCategory() {
-    if (!supabase || !category.trim()) return;
+    if (!supabase || !category.trim() || busy) return;
+    setBusy(true);
     const { error } = await supabase.from('categories').insert({
       shop_id: shopId,
       name: category.trim(),
       parent_id: parentCategoryId || null,
     });
+    setBusy(false);
     if (error) {
       setMessage(friendlyDbError(error.message));
       return;
@@ -285,8 +354,10 @@ export function ProductsPanel({
   }
 
   async function removeCategory(id: string) {
-    if (!supabase || !confirm('Delete this category? Products stay in the catalogue, uncategorised.')) return;
+    if (!supabase || busy || !confirm('Delete this category? Products stay in the catalogue, uncategorised.')) return;
+    setBusy(true);
     const { error } = await supabase.from('categories').delete().eq('id', id);
+    setBusy(false);
     if (error) {
       setMessage(error.message);
       return;
@@ -295,8 +366,10 @@ export function ProductsPanel({
   }
 
   async function removeProduct(id: string) {
-    if (!supabase || !confirm('Delete this product from the catalogue?')) return;
+    if (!supabase || busy || !confirm('Delete this product from the catalogue?')) return;
+    setBusy(true);
     const { error } = await supabase.from('products').delete().eq('id', id);
+    setBusy(false);
     if (error) {
       setMessage(error.message);
       return;
@@ -306,24 +379,30 @@ export function ProductsPanel({
   }
 
   async function restock() {
-    if (!supabase || !restockId) return;
-    const quantity = Number(restockQty);
-    if (!quantity) {
-      setMessage('Enter a restock quantity.');
+    if (!supabase || !restockId || busy) return;
+    const rawQty = Number(restockQty);
+    if (!Number.isFinite(rawQty) || rawQty === 0) {
+      setMessage('Enter a non-zero restock quantity.');
       return;
     }
+    const targetProduct = products.find((p) => p.id === restockId);
+    const useSec = quickRestockUnit === 'secondary' && targetProduct?.secondary_unit && (targetProduct.unit_conversion ?? 1) > 1;
+    const quantity = useSec ? Number((rawQty / Number(targetProduct!.unit_conversion)).toFixed(6)) : rawQty;
+    setBusy(true);
     const { error } = await supabase.rpc('adjust_stock', {
       p_product_id: restockId,
       p_quantity: quantity,
       p_reason: quantity < 0 ? 'adjustment' : 'restock',
       p_note: quantity < 0 ? 'Manual stock adjustment' : 'Manual restock',
     });
+    setBusy(false);
     if (error) {
       setMessage(error.message);
       return;
     }
     setRestockId(null);
     setRestockQty('1');
+    setQuickRestockUnit('primary');
     setMessage('Stock updated.');
     await onChange();
   }
@@ -376,33 +455,65 @@ export function ProductsPanel({
             </span>
             <span className={styles.catCol}>{product.category_name || 'Uncategorised'}</span>
             <div className={styles.priceStack}>
-              <span className={styles.priceBadge}>Rs. {product.sale_price.toLocaleString()}</span>
-              {product.wholesale_price > 0 && (
-                <span className={styles.wsBadge}>WS: Rs. {product.wholesale_price.toLocaleString()}</span>
+              <span className={styles.priceBadge}>{money(product.sale_price, currency)}/{shortUnitLabel(product.unit)}</span>
+              {product.secondary_unit && (product.unit_conversion ?? 1) > 1 && (
+                <span className={styles.unitBadge}>
+                  1 {shortUnitLabel(product.unit)} = {product.unit_conversion} {shortUnitLabel(product.secondary_unit)}
+                  {product.secondary_sale_price ? ` · ${money(product.secondary_sale_price, currency)}/${shortUnitLabel(product.secondary_unit)}` : ''}
+                </span>
+              )}
+              {(product.wholesale_price > 0 || (product.secondary_wholesale_price ?? 0) > 0) && (
+                <span className={styles.wsBadge}>
+                  {product.wholesale_price > 0 ? `WS: ${money(product.wholesale_price, currency)}` : ''}
+                  {product.wholesale_price > 0 && (product.secondary_wholesale_price ?? 0) > 0 ? ' · ' : ''}
+                  {product.secondary_unit && (product.secondary_wholesale_price ?? 0) > 0
+                    ? `WS ${shortUnitLabel(product.secondary_unit)}: ${money(Number(product.secondary_wholesale_price), currency)}`
+                    : ''}
+                </span>
               )}
             </div>
             <span className={`${styles.stockMeta} ${product.stock_quantity <= product.minimum_stock ? styles.low : ''}`}>
-              <b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} left` : 'Sold out'}</b>
-              {(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date <= today; const expiring = product.expiry_date <= soon; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Exp'}: {product.expiry_date}</small>; })()}
+              <b>
+                {product.stock_quantity > 0.00005
+                  ? `${formatDualStock(product.stock_quantity, product.unit, product.secondary_unit, product.unit_conversion)} left`
+                  : 'Sold out'}
+              </b>
+              {(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date < today; const expiring = product.expiry_date <= soon; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Exp'}: {product.expiry_date}</small>; })()}
             </span>
             <span className={styles.actions}>
               <button type="button" className={styles.btnEdit} onClick={() => startEdit(product)}>Edit</button>
-              <button type="button" className={styles.btnStock} onClick={() => { setRestockId(product.id); setRestockQty('1'); }}>Stock</button>
+              <button type="button" className={styles.btnStock} onClick={() => { setRestockId(product.id); setRestockQty('1'); setQuickRestockUnit('primary'); }}>Stock</button>
               <button type="button" className={styles.btnLabel} onClick={() => setLabelProducts([product])}>Label</button>
-              <button type="button" className={styles.btnDelete} onClick={() => removeProduct(product.id)}>Delete</button>
+              <button type="button" className={styles.btnDelete} disabled={busy} onClick={() => removeProduct(product.id)}>Delete</button>
             </span>
           </div>
         )) : <p className={styles.empty}>No products yet. Add your first product using the form.</p>}
         </div>
-        {restockId && (
-        <div className={styles.restock}>
-          <label>Add or remove stock
-            <input type="number" step="0.001" value={restockQty} onChange={(event) => setRestockQty(event.target.value)} />
-          </label>
-          <button className="green" type="button" onClick={restock}>Apply</button>
-          <button className={styles.btnInlineCancel} type="button" onClick={() => setRestockId(null)}>Cancel</button>
-        </div>
-        )}
+        {restockId && (() => {
+          const restockProduct = products.find((p) => p.id === restockId);
+          const hasDualRestock = Boolean(restockProduct?.secondary_unit && (restockProduct.unit_conversion ?? 1) > 1);
+          return (
+            <div className={styles.restock}>
+              <label>Add or remove stock{restockProduct ? ` (${restockProduct.name})` : ''}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input type="number" step="0.001" value={restockQty} onChange={(event) => setRestockQty(event.target.value)} />
+                  {hasDualRestock && (
+                    <select
+                      aria-label="Restock unit"
+                      value={quickRestockUnit}
+                      onChange={(e) => setQuickRestockUnit(e.target.value as 'primary' | 'secondary')}
+                    >
+                      <option value="primary">{restockProduct!.unit}</option>
+                      <option value="secondary">{restockProduct!.secondary_unit}</option>
+                    </select>
+                  )}
+                </div>
+              </label>
+              <button className="green" type="button" disabled={busy} onClick={restock}>{busy ? 'Applying…' : 'Apply'}</button>
+              <button className={styles.btnInlineCancel} type="button" onClick={() => setRestockId(null)}>Cancel</button>
+            </div>
+          );
+        })()}
       </section>
       {showEditor && <aside ref={editorRef} className={styles.card}>
         <div className={styles.editorHead}>
@@ -504,19 +615,134 @@ export function ProductsPanel({
           </div>
 
           <div className={styles.grid}>
-            <label>Sale price (Retail)<input required min="0" step="0.01" type="number" value={form.sale_price} onChange={(event) => setForm({ ...form, sale_price: event.target.value })} /></label>
-            <label>Wholesale rate<input min="0" step="0.01" type="number" placeholder="Optional" value={form.wholesale_price} onChange={(event) => setForm({ ...form, wholesale_price: event.target.value })} /></label>
+            <label>Sale price ({form.unit})<input required min="0" step="0.01" type="number" value={form.sale_price} onChange={(event) => setForm({ ...form, sale_price: event.target.value })} /></label>
+            <label>Wholesale rate ({form.unit})<input min="0" step="0.01" type="number" placeholder="Optional" value={form.wholesale_price} onChange={(event) => setForm({ ...form, wholesale_price: event.target.value })} /></label>
           </div>
-          <div className={styles.grid}>
-            <label>Purchase price<input min="0" step="0.01" type="number" value={form.purchase_price} onChange={(event) => setForm({ ...form, purchase_price: event.target.value })} /></label>
-            <label>Unit<select value={form.unit} onChange={(event) => setForm({ ...form, unit: event.target.value })}>{units.map((unit) => <option key={unit}>{unit}</option>)}</select></label>
+          <label>Purchase price ({form.unit})<input min="0" step="0.01" type="number" value={form.purchase_price} onChange={(event) => setForm({ ...form, purchase_price: event.target.value })} /></label>
+
+          <div className={styles.convBox}>
+            <div className={styles.grid}>
+              <label>Primary Unit
+                <select
+                  value={form.unit}
+                  onChange={(event) => {
+                    const nextUnit = event.target.value;
+                    const nextSub = form.secondary_unit === nextUnit ? '' : form.secondary_unit;
+                    const autoMetric = (nextUnit === 'kg' && nextSub === 'gram') || (nextUnit === 'liter' && nextSub === 'milliliter');
+                    setForm({
+                      ...form,
+                      unit: nextUnit,
+                      secondary_unit: nextSub,
+                      unit_conversion: autoMetric ? '1000' : form.unit_conversion,
+                      stock_entry_unit: 'primary',
+                    });
+                  }}
+                >
+                  {units.map((unit) => <option key={unit}>{unit}</option>)}
+                </select>
+              </label>
+              <label>Secondary Unit <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small>
+                <select
+                  value={form.secondary_unit}
+                  onChange={(event) => {
+                    const nextSub = event.target.value;
+                    const autoMetric = (form.unit === 'kg' && nextSub === 'gram') || (form.unit === 'liter' && nextSub === 'milliliter');
+                    setForm({
+                      ...form,
+                      secondary_unit: nextSub,
+                      unit_conversion: autoMetric ? '1000' : (form.unit_conversion === '1000' || !form.unit_conversion ? '12' : form.unit_conversion),
+                      stock_entry_unit: nextSub ? form.stock_entry_unit : 'primary',
+                    });
+                  }}
+                >
+                  <option value="">None (Single unit)</option>
+                  {units.filter((u) => u !== form.unit).map((unit) => <option key={unit}>{unit}</option>)}
+                </select>
+              </label>
+            </div>
+
+            {form.secondary_unit && (
+              <>
+                <div className={styles.convFormula}>
+                  <span>1 {form.unit.toUpperCase()} =</span>
+                  <input
+                    type="number"
+                    min="1.0001"
+                    step="any"
+                    aria-label="Unit conversion rate"
+                    value={form.unit_conversion}
+                    onChange={(event) => setForm({ ...form, unit_conversion: event.target.value })}
+                  />
+                  <span>{form.secondary_unit.toUpperCase()}</span>
+                </div>
+                <div className={styles.convPresets}>
+                  {UNIT_CONVERSION_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`${styles.convPreset} ${Number(form.unit_conversion) === preset ? styles.convPresetActive : ''}`}
+                      onClick={() => setForm({ ...form, unit_conversion: String(preset) })}
+                    >
+                      1 = {preset}
+                    </button>
+                  ))}
+                </div>
+                <div className={styles.grid}>
+                  <label>
+                    <span>Secondary sale price (per {form.secondary_unit}, optional)</span>
+                    <input
+                      min="0"
+                      step="0.01"
+                      type="number"
+                      placeholder={
+                        Number(form.sale_price) > 0 && Number(form.unit_conversion) > 1
+                          ? `Auto: Rs. ${(Number(form.sale_price) / Number(form.unit_conversion)).toFixed(2)}`
+                          : `Optional price per ${form.secondary_unit}`
+                      }
+                      value={form.secondary_sale_price}
+                      onChange={(event) => setForm({ ...form, secondary_sale_price: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    <span>Secondary wholesale rate (per {form.secondary_unit}, optional)</span>
+                    <input
+                      min="0"
+                      step="0.01"
+                      type="number"
+                      placeholder={
+                        Number(form.wholesale_price) > 0 && Number(form.unit_conversion) > 1
+                          ? `Auto: Rs. ${(Number(form.wholesale_price) / Number(form.unit_conversion)).toFixed(2)}`
+                          : `Optional WS per ${form.secondary_unit}`
+                      }
+                      value={form.secondary_wholesale_price}
+                      onChange={(event) => setForm({ ...form, secondary_wholesale_price: event.target.value })}
+                    />
+                  </label>
+                </div>
+              </>
+            )}
           </div>
+
           <label>Expiry date <small style={{ fontWeight: 400, color: '#7c899c' }}>(optional)</small><input type="date" value={form.expiry_date} onChange={(event) => setForm({ ...form, expiry_date: event.target.value })} /></label>
           <div className={styles.grid}>
-            <label>{editingId ? 'Current stock' : 'Opening stock'}
-              <input min="0" step="0.001" type="number" disabled={Boolean(editingId)} value={form.stock_quantity} onChange={(event) => setForm({ ...form, stock_quantity: event.target.value })} />
+            <label>{editingId ? `Current stock (${form.unit})` : 'Opening stock'}
+              {!editingId && form.secondary_unit ? (
+                <div className={styles.stockInputWrap}>
+                  <input min="0" step="0.001" type="number" value={form.stock_quantity} onChange={(event) => setForm({ ...form, stock_quantity: event.target.value })} />
+                  <select
+                    aria-label="Opening stock unit"
+                    value={form.stock_entry_unit}
+                    onChange={(event) => setForm({ ...form, stock_entry_unit: event.target.value as 'primary' | 'secondary' })}
+                  >
+                    <option value="primary">{form.unit}</option>
+                    <option value="secondary">{form.secondary_unit}</option>
+                  </select>
+                </div>
+              ) : (
+                <input min="0" step="0.001" type="number" disabled={Boolean(editingId)} value={form.stock_quantity} onChange={(event) => setForm({ ...form, stock_quantity: event.target.value })} />
+              )}
             </label>
-            <label>Minimum stock<input min="0" step="0.001" type="number" value={form.minimum_stock} onChange={(event) => setForm({ ...form, minimum_stock: event.target.value })} /></label>
+            <label>Minimum stock ({form.unit})<input min="0" step="0.001" type="number" value={form.minimum_stock} onChange={(event) => setForm({ ...form, minimum_stock: event.target.value })} /></label>
           </div>
           <label>
             <span>Barcode <small style={{ fontWeight: 400, color: '#7c899c' }}>(auto-generated if blank)</small></span>
@@ -589,7 +815,7 @@ export function ProductsPanel({
           onClose={() => setScanOpen(false)}
         />
       )}
-      {labelProducts && <BarcodeLabelModal products={labelProducts} currency="PKR" onClose={() => setLabelProducts(null)} />}
+      {labelProducts && <BarcodeLabelModal products={labelProducts} currency={currency} onClose={() => setLabelProducts(null)} />}
     </div>
   );
 }
@@ -597,18 +823,22 @@ export function ProductsPanel({
 export function InventoryPanel({
   products,
   movements,
+  currency = 'PKR',
   onRestock,
 }: {
   products: Product[];
   movements: StockMovement[];
+  currency?: string;
   onRestock: (id: string, qty: number) => Promise<void>;
 }) {
   const [qty, setQty] = useState<Record<string, string>>({});
+  const [restockUnit, setRestockUnit] = useState<Record<string, 'primary' | 'secondary'>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
 
   const low = products.filter((product) => product.stock_quantity <= product.minimum_stock);
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const inThirtyDays = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const todayStr = localIsoDate();
+  const inThirtyDays = localIsoDate(daysFromNow(30));
   const soldByProduct = movements.reduce<Record<string, number>>((total, movement) => {
     if (movement.reason === 'sale' && movement.quantity < 0) {
       total[movement.product_id] = (total[movement.product_id] || 0) + Math.abs(movement.quantity);
@@ -643,15 +873,23 @@ export function InventoryPanel({
                   : <span className={styles.avatar}>{product.name.slice(0, 1).toUpperCase()}</span>}
                 <span className={styles.prodText}>
                   <b>{product.name}</b>
-                  <small>{product.brand ? `${product.brand} · ` : ''}{product.category_name || 'Uncategorised'} · {product.unit} · Rs. {product.sale_price.toLocaleString()}</small>
+                  <small>{product.brand ? `${product.brand} · ` : ''}{product.category_name || 'Uncategorised'} · {product.unit} · {money(product.sale_price, currency)}</small>
                 </span>
               </span>
               <span className={`${styles.stockMeta} ${product.stock_quantity <= product.minimum_stock ? styles.low : ''}`}>
-                <b>{product.stock_quantity > 0 ? `${product.stock_quantity} ${product.unit} left` : 'Sold out'}</b>
-                <small className={styles.soldPill}>Sold: {soldByProduct[product.id] || 0} {product.unit}</small>
+                <b>
+                  {product.stock_quantity > 0.00005
+                    ? `${formatDualStock(product.stock_quantity, product.unit, product.secondary_unit, product.unit_conversion)} left`
+                    : 'Sold out'}
+                </b>
+                <small className={styles.soldPill}>
+                  Sold: {(soldByProduct[product.id] || 0) > 0.00005
+                    ? formatDualStock(soldByProduct[product.id], product.unit, product.secondary_unit, product.unit_conversion)
+                    : `0 ${product.unit}`}
+                </small>
                 {product.minimum_stock > 0 && <small className={styles.noExpiry}>Min {product.minimum_stock}</small>}
               </span>
-              <span className={styles.expiryCol}>{(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date <= todayStr; const expiring = product.expiry_date <= inThirtyDays; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Good'} · {product.expiry_date}</small>; })()}</span>
+              <span className={styles.expiryCol}>{(() => { if (!product.expiry_date) return <small className={styles.noExpiry}>No expiry</small>; const expired = product.expiry_date < todayStr; const expiring = product.expiry_date <= inThirtyDays; return <small className={expired ? styles.expired : expiring ? styles.expiring : styles.expiryOk}>{expired ? 'Expired' : expiring ? 'Expiring' : 'Good'} · {product.expiry_date}</small>; })()}</span>
               <span className={styles.adjustControl}>
                 <input
                   className={styles.qty}
@@ -660,7 +898,35 @@ export function InventoryPanel({
                   value={qty[product.id] ?? '1'}
                   onChange={(event) => setQty({ ...qty, [product.id]: event.target.value })}
                 />
-                <button type="button" onClick={() => onRestock(product.id, Number(qty[product.id] ?? '1'))}>+ Restock</button>
+                {product.secondary_unit && (product.unit_conversion ?? 1) > 1 && (
+                  <select
+                    aria-label={`Restock unit for ${product.name}`}
+                    className={styles.qty}
+                    style={{ width: 'auto', minWidth: 74 }}
+                    value={restockUnit[product.id] ?? 'primary'}
+                    onChange={(event) => setRestockUnit({ ...restockUnit, [product.id]: event.target.value as 'primary' | 'secondary' })}
+                  >
+                    <option value="primary">{product.unit}</option>
+                    <option value="secondary">{product.secondary_unit}</option>
+                  </select>
+                )}
+                <button
+                  type="button"
+                  disabled={busyId === product.id}
+                  onClick={async () => {
+                    const raw = Number(qty[product.id] ?? '1');
+                    const useSec = restockUnit[product.id] === 'secondary' && product.secondary_unit && (product.unit_conversion ?? 1) > 1;
+                    const delta = useSec ? Number((raw / Number(product.unit_conversion)).toFixed(6)) : raw;
+                    setBusyId(product.id);
+                    try {
+                      await onRestock(product.id, delta);
+                    } finally {
+                      setBusyId(null);
+                    }
+                  }}
+                >
+                  {busyId === product.id ? 'Saving…' : '+ Restock'}
+                </button>
               </span>
             </div>
           ))}
