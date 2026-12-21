@@ -534,7 +534,7 @@ export function PosPanel({
     if (!Number.isFinite(amount) || amount <= 0) return;
     setCart((current) => current.map((line, lineIndex) => {
       if (lineIndex !== index || !['kg', 'gram', 'liter', 'milliliter'].includes(line.unit) || line.price <= 0) return line;
-      const quantity = Math.min(line.stock, Number((amount / line.price).toFixed(3)));
+      const quantity = Math.min(line.stock, Number((amount / line.price).toFixed(6)));
       return { ...line, qty: quantity };
     }));
   }
@@ -1566,7 +1566,7 @@ export function PosPanel({
             const currentBaseRate = baseRateValue(line);
             const secUnit = lineSecondaryUnit(line);
             const primUnit = linePrimaryUnit(line);
-            const showAmountBox = isMetricFractionUnit(line) || (primUnit === 'kg' && line.unit === 'kg') || (primUnit === 'liter' && line.unit === 'liter');
+            const showAmountBox = ['kg', 'gram', 'liter', 'milliliter'].includes(line.unit);
             return (
             <div className="cart-line" key={line.id}>
               <span className={`product-art mini ${line.tone}`}>{line.name.slice(0, 1)}</span>
@@ -1583,7 +1583,18 @@ export function PosPanel({
                     <option value={secUnit}>{shortUnitLabel(secUnit)}</option>
                   </select>
                 )}
-                {showAmountBox && <label className="amount-entry" title="Set quantity by rupees"><span>Rs</span><input aria-label={`${line.name} amount in rupees`} inputMode="decimal" placeholder="Amount" value={amountInputs[line.id] ?? ''} onChange={(e) => setAmountQuantity(index, e.target.value)} /></label>}
+                {showAmountBox && (
+                  <label className="amount-entry" title="Enter rupees to auto-calculate weight/quantity">
+                    <span>Rs</span>
+                    <input
+                      aria-label={`${line.name} amount in rupees`}
+                      inputMode="decimal"
+                      placeholder="Rs. amount"
+                      value={amountInputs[line.id] ?? ''}
+                      onChange={(e) => setAmountQuantity(index, e.target.value)}
+                    />
+                  </label>
+                )}
               </div>
               <div className="line-rate-bar">
                 <div className="rate-mode-pills">
