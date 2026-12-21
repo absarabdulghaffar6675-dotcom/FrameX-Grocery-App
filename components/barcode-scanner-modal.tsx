@@ -1,7 +1,7 @@
 'use client';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, CheckCircle2, Flashlight, Focus, ImagePlus, Volume2, X } from 'lucide-react';
-import { playScanBeep } from '../lib/barcode-reader';
+import { playScanBeep, unlockScanAudio } from '../lib/barcode-reader';
 import { decodeBarcodeImageWithRetry, useBarcodeCamera } from '../lib/use-barcode-camera';
 
 export type ScanOutcome = {
@@ -37,6 +37,7 @@ export function BarcodeScannerModal({
   useEffect(() => { onScanRef.current = onScan; }, [onScan]);
   useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
   useEffect(() => { continuousRef.current = continuous; }, [continuous]);
+  useEffect(() => { unlockScanAudio(); }, []);
 
   const handleDecoded = useCallback((rawCode: string) => {
     const code = rawCode.trim();

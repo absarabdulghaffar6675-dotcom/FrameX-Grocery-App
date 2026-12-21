@@ -3,6 +3,7 @@ import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useSta
 import { CreditCard, Minus, PauseCircle, PlayCircle, Plus, Search, Sparkles, Trash2, UserRound, X } from 'lucide-react';
 import { InlineBarcodeScanner, type InlineScanOutcome } from './inline-barcode-scanner';
 import { generateEan13Barcode } from '../lib/barcode';
+import { playScanBeep, unlockScanAudio } from '../lib/barcode-reader';
 import { checkDualUnitAutoPromote, formatDualStock, isMetricUnitPair, localIsoDate, money, productTone, shortUnitLabel } from '../lib/format';
 import { computeCartTotals, computeCashChange, type DiscountType } from '../lib/pos-math';
 import { enqueueOfflineSale, getNextOfflineReceiptNumber, rememberSaleCustomer } from '../lib/offline-queue';
@@ -415,6 +416,16 @@ export function PosPanel({
   }, [findByBarcode, add, currency]);
 
   useEffect(() => {
+    const unlock = () => unlockScanAudio();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  useEffect(() => {
     if (typeof window === 'undefined' || localStorage.getItem('framex_gun_scanner') !== 'enabled') return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -426,6 +437,7 @@ export function PosPanel({
         if (gunBuffer.current.length >= 4) {
           event.preventDefault();
           const result = handleCameraScan(gunBuffer.current);
+          if (result.ok) playScanBeep();
           setMessage(result.label);
         }
         gunBuffer.current = '';
@@ -439,13 +451,18 @@ export function PosPanel({
 
   function lookup(event: FormEvent) {
     event.preventDefault();
+    unlockScanAudio();
     const needle = query.trim().toLowerCase();
     if (!needle) return;
-    const match = findByBarcode(query)
+    const barcodeMatch = findByBarcode(query);
+    const match = barcodeMatch
       || products.find((product) => product.name.toLowerCase() === needle)
       || visible[0];
     if (match) {
       add(match);
+      if (barcodeMatch && match.stock_quantity > 0 && (!match.expiry_date || match.expiry_date >= localIsoDate())) {
+        playScanBeep();
+      }
       setQuery('');
     } else {
       setMessage('No matching product in stock.');

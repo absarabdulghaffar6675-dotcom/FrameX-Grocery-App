@@ -33,23 +33,83 @@ export function createGroceryBarcodeReader() {
   });
 }
 
+let sharedAudioCtx: AudioContext | null = null;
+
+function getScanAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new AudioCtx();
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Mobile browsers (iOS Safari / Chrome) suspend Web Audio until a direct user
+ * gesture resumes the shared AudioContext. Call on tap/click/keydown so camera
+ * scan callbacks always play loudly.
+ */
+export function unlockScanAudio() {
+  try {
+    const ctx = getScanAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+  } catch {
+    // Ignore audio errors
+  }
+}
+
 export function playScanBeep() {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = 1150;
-    gain.gain.value = 0.08;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    setTimeout(() => {
-      osc.stop();
-      ctx.close().catch(() => {});
-    }, 90);
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(45);
+    }
+    const ctx = getScanAudioContext();
+    if (!ctx) return;
+    const playTone = () => {
+      const now = ctx.currentTime;
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.setValueAtTime(-10, now);
+      compressor.knee.setValueAtTime(12, now);
+      compressor.ratio.setValueAtTime(8, now);
+      compressor.connect(ctx.destination);
+
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.001, now);
+      master.gain.linearRampToValueAtTime(0.95, now + 0.008);
+      master.gain.setValueAtTime(0.95, now + 0.11);
+      master.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+      master.connect(compressor);
+
+      // Crisp supermarket scanner bell: bright 2050 Hz triangle + 2750 Hz harmonic
+      const osc1 = ctx.createOscillator();
+      osc1.type = 'triangle';
+      osc1.frequency.setValueAtTime(2050, now);
+
+      const osc2 = ctx.createOscillator();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(2750, now);
+      const harmGain = ctx.createGain();
+      harmGain.gain.setValueAtTime(0.45, now);
+
+      osc1.connect(master);
+      osc2.connect(harmGain);
+      harmGain.connect(master);
+
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 0.2);
+      osc2.stop(now + 0.2);
+    };
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(playTone).catch(() => {});
+    } else {
+      playTone();
+    }
   } catch {
     // Ignore audio errors
   }

@@ -1,7 +1,7 @@
 'use client';
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, CameraOff, CheckCircle2, ChevronLeft, Focus, Flashlight, ImagePlus, Keyboard, PlusCircle, ScanLine, ZoomIn } from 'lucide-react';
-import { playScanBeep } from '../lib/barcode-reader';
+import { playScanBeep, unlockScanAudio } from '../lib/barcode-reader';
 import { decodeBarcodeImageWithRetry, useBarcodeCamera } from '../lib/use-barcode-camera';
 
 export type InlineScanOutcome = {
@@ -34,6 +34,16 @@ export function InlineBarcodeScanner({
   useEffect(() => {
     onScanRef.current = onScan;
   }, [onScan]);
+
+  useEffect(() => {
+    const unlock = () => unlockScanAudio();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+    };
+  }, []);
 
   const handleDecoded = useCallback((rawCode: string) => {
     const code = rawCode.trim();
@@ -91,7 +101,7 @@ export function InlineBarcodeScanner({
     <div className="inline-scanner">
       <div
         className={`inline-scanner-view ${refocusing ? 'is-refocusing' : ''}`}
-        onClick={() => { if (cameraActive && enabled) triggerRefocus(); }}
+        onClick={() => { unlockScanAudio(); if (cameraActive && enabled) triggerRefocus(); }}
         title={cameraActive ? 'Tap to refocus camera' : undefined}
       >
         <div className="scanner-mob-topbar" onClick={(e) => e.stopPropagation()}>
