@@ -4,6 +4,7 @@ export type ReturnItemSummary = {
   sale_id: string;
   product_name?: string;
   quantity: number;
+  returnedItemCount?: number;
   line_refund: number;
   returned_profit: number;
 };
@@ -13,7 +14,8 @@ export function summarizeSalesWithReturns(sales: Sale[], returnItems: ReturnItem
   const returnedProfitBySale = new Map<string, number>();
 
   for (const item of returnItems) {
-    returnedQtyBySale.set(item.sale_id, (returnedQtyBySale.get(item.sale_id) ?? 0) + Number(item.quantity || 0));
+    const countDelta = item.returnedItemCount ?? Number(item.quantity || 0);
+    returnedQtyBySale.set(item.sale_id, (returnedQtyBySale.get(item.sale_id) ?? 0) + countDelta);
     returnedProfitBySale.set(item.sale_id, (returnedProfitBySale.get(item.sale_id) ?? 0) + Number(item.returned_profit || 0));
   }
 

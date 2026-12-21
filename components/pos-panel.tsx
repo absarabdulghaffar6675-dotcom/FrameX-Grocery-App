@@ -4,7 +4,7 @@ import { CreditCard, Minus, PauseCircle, PlayCircle, Plus, Search, Sparkles, Tra
 import { InlineBarcodeScanner, type InlineScanOutcome } from './inline-barcode-scanner';
 import { generateEan13Barcode } from '../lib/barcode';
 import { playScanBeep, unlockScanAudio } from '../lib/barcode-reader';
-import { checkDualUnitAutoPromote, formatDualStock, isMetricUnitPair, localIsoDate, money, productTone, shortUnitLabel } from '../lib/format';
+import { checkDualUnitAutoPromote, countBillLineItems, formatDualStock, isMetricUnitPair, localIsoDate, money, productTone, shortUnitLabel } from '../lib/format';
 import { computeCartTotals, computeCashChange, type DiscountType } from '../lib/pos-math';
 import { enqueueOfflineSale, getNextOfflineReceiptNumber, rememberSaleCustomer } from '../lib/offline-queue';
 import { PRODUCT_UNITS, UNIT_CONVERSION_PRESETS, friendlyDbError, loadSaleItems, toCartProduct, toReceiptItems, uploadProductImage } from '../lib/shop';
@@ -1133,7 +1133,7 @@ export function PosPanel({
         subtotal: totals.subtotal,
         total: totals.total,
         profit: totals.profit,
-        itemCount: cart.reduce((sum, line) => sum + storedQuantity(line), 0),
+        itemCount: cart.reduce((sum, line) => sum + countBillLineItems(line.unit, storedQuantity(line), line.qty, line.unit), 0),
       });
 
       const offlineSale: Sale = {

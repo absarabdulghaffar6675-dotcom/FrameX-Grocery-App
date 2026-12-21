@@ -1,3 +1,4 @@
+import { countBillLineItems } from './format.ts';
 import type { Category, Customer, Product, QueuedSale, Sale, ShopContext } from './types';
 
 const LEGACY_SNAPSHOT_KEY = 'framex_offline_snapshot_v1';
@@ -196,7 +197,10 @@ export function removeQueuedSale(shopId: string, localId: string): QueuedSale[] 
 }
 
 export function queuedSaleToSale(q: QueuedSale): Sale {
-  const itemCount = q.items.reduce((sum, i) => sum + Number(i.quantity), 0);
+  const itemCount = q.items.reduce(
+    (sum, i) => sum + countBillLineItems(i.unit, i.quantity, i.display_qty, i.display_unit),
+    0,
+  );
   return {
     id: q.localId,
     receipt_number: q.receiptNumber,

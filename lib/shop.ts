@@ -1,5 +1,5 @@
 import { supabase } from './supabase/client';
-import { categoryName, daysAgo, daysFromNow, localIsoDate, productTone, resolveDualUnit, startOfDay } from './format';
+import { categoryName, countBillLineItems, daysAgo, daysFromNow, localIsoDate, productTone, resolveDualUnit, startOfDay } from './format';
 import type { ReceiptPayload } from './printer';
 import { loadOfflineSalesAsSales, loadOfflineSnapshot, loadRememberedSaleCustomers, parseReceiptSeq } from './offline-queue';
 import { summarizeSalesWithReturns, type ReturnItemSummary } from './sales-summary';
@@ -445,10 +445,18 @@ export async function loadSaleItems(saleId: string): Promise<SaleItem[]> {
 
 export async function loadReturnItemsForSales(saleIds: string[]): Promise<ReturnItemSummary[]> {
   if (!supabase || !saleIds.length) return [];
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('sale_returns')
-    .select('sale_id,sale_return_items(product_name,quantity,line_refund,sale_items(unit_price,purchase_price))')
+    .select('sale_id,sale_return_items(product_name,quantity,line_refund,sale_items(quantity,unit_price,purchase_price,display_qty,display_unit,products(unit,secondary_unit,unit_conversion)))')
     .in('sale_id', saleIds);
+  if (error && error.message.toLowerCase().includes('display_qty')) {
+    const legacy = await supabase
+      .from('sale_returns')
+      .select('sale_id,sale_return_items(product_name,quantity,line_refund,sale_items(quantity,unit_price,purchase_price,products(unit)))')
+      .in('sale_id', saleIds);
+    data = legacy.data as typeof data;
+    error = legacy.error;
+  }
   if (error) return [];
 
   const rows: ReturnItemSummary[] = [];
@@ -460,16 +468,51 @@ export async function loadReturnItemsForSales(saleIds: string[]): Promise<Return
         product_name?: string;
         quantity?: number;
         line_refund?: number;
-        sale_items?: { unit_price?: number; purchase_price?: number } | { unit_price?: number; purchase_price?: number }[] | null;
+        sale_items?: {
+          quantity?: number;
+          unit_price?: number;
+          purchase_price?: number;
+          display_qty?: number | null;
+          display_unit?: string | null;
+          products?: { unit?: string; secondary_unit?: string | null; unit_conversion?: number | null }
+            | { unit?: string; secondary_unit?: string | null; unit_conversion?: number | null }[]
+            | null;
+        } | {
+          quantity?: number;
+          unit_price?: number;
+          purchase_price?: number;
+          display_qty?: number | null;
+          display_unit?: string | null;
+          products?: { unit?: string; secondary_unit?: string | null; unit_conversion?: number | null }
+            | { unit?: string; secondary_unit?: string | null; unit_conversion?: number | null }[]
+            | null;
+        }[] | null;
       };
       const qty = Number(typed.quantity || 0);
       const saleItem = Array.isArray(typed.sale_items) ? typed.sale_items[0] : typed.sale_items;
+      const prodRaw = saleItem?.products;
+      const prod = Array.isArray(prodRaw) ? prodRaw[0] : prodRaw;
       const unitPrice = Number(saleItem?.unit_price ?? 0);
       const purchasePrice = Number(saleItem?.purchase_price ?? 0);
+      const soldQty = Number(saleItem?.quantity ?? 0);
+      const effectiveUnit = (saleItem?.display_unit || prod?.unit || '').toLowerCase();
+      const isWeighted = ['kg', 'gram', 'liter', 'milliliter'].includes(effectiveUnit);
+      let returnedItemCount = qty;
+      if (isWeighted) {
+        returnedItemCount = soldQty > 0 && qty >= soldQty - 0.0001 ? 1 : 0;
+      } else if (
+        saleItem?.display_unit
+        && prod?.secondary_unit
+        && saleItem.display_unit === prod.secondary_unit
+        && Number(prod.unit_conversion ?? 1) > 1
+      ) {
+        returnedItemCount = Math.round(qty * Number(prod.unit_conversion) * 1000) / 1000;
+      }
       rows.push({
         sale_id: (ret as { sale_id: string }).sale_id,
         product_name: typed.product_name,
         quantity: qty,
+        returnedItemCount,
         line_refund: Number(typed.line_refund || 0),
         returned_profit: (unitPrice - purchasePrice) * qty,
       });
@@ -536,16 +579,37 @@ export async function loadDashboard(products: Product[], shopId?: string): Promi
   const returnItems = await loadReturnItemsForSales(onlineIds);
 
   const ranked = new Map<string, { sold: number; revenue: number }>();
+  const itemCountsBySale = new Map<string, number>();
+  const productUnitById = new Map(products.map((p) => [p.id, p.unit]));
   if (onlineIds.length) {
-    const { data: weekItems } = await supabase
+    let { data: weekItems, error: weekItemsErr } = await supabase
       .from('sale_items')
-      .select('product_name,quantity,line_total')
+      .select('sale_id,product_id,product_name,quantity,line_total,display_qty,display_unit')
       .in('sale_id', onlineIds);
+    if (weekItemsErr && weekItemsErr.message.toLowerCase().includes('display_qty')) {
+      const legacyItems = await supabase
+        .from('sale_items')
+        .select('sale_id,product_id,product_name,quantity,line_total')
+        .in('sale_id', onlineIds);
+      weekItems = legacyItems.data as typeof weekItems;
+    }
     for (const item of weekItems ?? []) {
       const current = ranked.get(item.product_name) ?? { sold: 0, revenue: 0 };
       current.sold += Number(item.quantity);
       current.revenue += Number(item.line_total);
       ranked.set(item.product_name, current);
+
+      const saleId = (item as { sale_id?: string }).sale_id;
+      const prodId = (item as { product_id?: string | null }).product_id;
+      if (saleId) {
+        const cnt = countBillLineItems(
+          prodId ? productUnitById.get(prodId) : undefined,
+          Number(item.quantity),
+          (item as { display_qty?: number | null }).display_qty,
+          (item as { display_unit?: string | null }).display_unit,
+        );
+        itemCountsBySale.set(saleId, Math.round(((itemCountsBySale.get(saleId) ?? 0) + cnt) * 1000) / 1000);
+      }
     }
     for (const ret of returnItems) {
       if (!ret.product_name) continue;
@@ -555,6 +619,9 @@ export async function loadDashboard(products: Product[], shopId?: string): Promi
       current.revenue = Math.max(0, current.revenue - ret.line_refund);
     }
   }
+  const normalizedOnlineSales = onlineSales.map((s) =>
+    itemCountsBySale.has(s.id) ? { ...s, item_count: itemCountsBySale.get(s.id)! } : s,
+  );
 
   const soonIso = localIsoDate(daysFromNow(30));
   const { data: batchRows } = await supabase
@@ -581,7 +648,7 @@ export async function loadDashboard(products: Product[], shopId?: string): Promi
     };
   });
 
-  const combinedSales = [...offlineSales, ...onlineSales].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const combinedSales = [...offlineSales, ...normalizedOnlineSales].sort((a, b) => b.created_at.localeCompare(a.created_at));
   return dashboardFromSales(products, combinedSales, returnItems, ranked, expiringBatches);
 }
 

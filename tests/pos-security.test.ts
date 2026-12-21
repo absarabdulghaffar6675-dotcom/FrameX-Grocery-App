@@ -7,7 +7,7 @@ import { buildCsv, buildExcelWorkbookXml, escapeCsvCell } from '../lib/export.ts
 import { buildEscPosReceiptBytes } from '../lib/printer.ts';
 import { encodeBarcodeRuns, generateEan13Barcode, isValidEan13 } from '../lib/barcode.ts';
 import { summarizeSalesWithReturns } from '../lib/sales-summary.ts';
-import { checkDualUnitAutoPromote, formatDualStock, localIsoDate, resolveDualUnit, shortUnitLabel } from '../lib/format.ts';
+import { checkDualUnitAutoPromote, countBillLineItems, formatDualStock, localIsoDate, resolveDualUnit, shortUnitLabel } from '../lib/format.ts';
 import {
   computeNextReceiptNumber,
   enqueueOfflineSale,
@@ -390,9 +390,15 @@ describe('Security, RLS, and PWA checks', () => {
     assert.match(sql020, /Invalid refund method/i);
   });
 
-  it('formats local dates without UTC drift and matches primary item_count on offline bills', () => {
+  it('formats local dates without UTC drift and counts weighted/dual-unit bill items accurately', () => {
     const earlyMorningLocal = new Date(2026, 11, 21, 0, 15, 0);
     assert.equal(localIsoDate(earlyMorningLocal), '2026-12-21');
+
+    // Weighted loose items (e.g. Rs. 58 = 0.012 kg Dall Chana) count as 1 item
+    assert.equal(countBillLineItems('kg', 0.012), 1);
+    assert.equal(countBillLineItems('gram', 250), 1);
+    assert.equal(countBillLineItems('liter', 1.5), 1);
+    assert.equal(countBillLineItems('carton', 0.25, 3, 'piece'), 3);
 
     const offlineSale = queuedSaleToSale({
       localId: 'loc-dual',
@@ -411,17 +417,30 @@ describe('Security, RLS, and PWA checks', () => {
           purchase_price: 900,
           line_total: 300,
         },
+        {
+          product_id: 'p2',
+          product_name: 'Dall Chana',
+          quantity: 0.012,
+          unit: 'kg',
+          unit_price: 400,
+          purchase_price: 300,
+          line_total: 58,
+        },
       ],
       paymentMethod: 'Cash',
       discount: 0,
       tax: 0,
       customerId: null,
       creditAmount: 0,
-      subtotal: 300,
-      total: 300,
-      profit: 75,
-      itemCount: 3,
+      subtotal: 358,
+      total: 358,
+      profit: 90,
+      itemCount: 4,
     });
-    assert.equal(offlineSale.item_count, 0.25);
+    assert.equal(offlineSale.item_count, 4);
+
+    const sql021 = fs.readFileSync(path.join(root, 'supabase', 'migrations', '021_fix_item_count.sql'), 'utf8');
+    assert.match(sql021, /in \('kg', 'gram', 'liter', 'milliliter'\)/i);
+    assert.match(sql021, /update public\.sales s/i);
   });
 });

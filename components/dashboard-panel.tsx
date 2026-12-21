@@ -14,7 +14,7 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { money, productTone } from '../lib/format';
+import { localIsoDate, money, productTone } from '../lib/format';
 import type { DashboardData, Sale } from '../lib/types';
 
 const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -58,7 +58,7 @@ export function DashboardPanel({
     return `${days[(date.getDay() + 6) % 7]} ${date.getDate()}`;
   });
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = localIsoDate();
   const expiredCount = data.expiringBatches.filter((b) => b.expiry_date && b.expiry_date <= todayIso).length;
 
   return (
@@ -103,7 +103,7 @@ export function DashboardPanel({
             <span className="hero-mini-ico"><ShoppingCart size={16} /></span>
             <div>
               <small>Items</small>
-              <b>{data.todayItems}</b>
+              <b>{Number(Number(data.todayItems || 0).toFixed(3))}</b>
             </div>
           </div>
           <div className="hero-mini-stat">

@@ -56,6 +56,20 @@ export function todayIsoDate() {
   return localIsoDate();
 }
 
+export function countBillLineItems(
+  unit: string | null | undefined,
+  quantity: number,
+  displayQty?: number | null,
+  displayUnit?: string | null,
+): number {
+  const effectiveUnit = (displayUnit || unit || '').toLowerCase();
+  if (['kg', 'gram', 'liter', 'milliliter'].includes(effectiveUnit)) {
+    return quantity > 0 ? 1 : 0;
+  }
+  const raw = displayQty != null && displayQty > 0 ? Number(displayQty) : Number(quantity || 0);
+  return Math.round(raw * 1000) / 1000;
+}
+
 export function shortUnitLabel(unit: string) {
   if (unit === 'gram') return 'g';
   if (unit === 'milliliter') return 'ml';
